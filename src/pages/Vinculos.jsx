@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx'
 import { supabase, traerTodo, valoresUnicos, limpiarBusqueda } from '../lib/datos'
 import { PESTANAS_VINCULOS, COLUMNAS_VINCULOS, FILTROS_VINCULOS, POR_PAGINA } from '../lib/config'
 import { EstadoBadge, Paginador, Cargando, Aviso, fmtFecha, usuarioDe } from '../components/ui'
+import Detalle from '../components/Detalle'
 
 const LS = 'gr_cols_vinculos'
 const leerCols = () => { try { return JSON.parse(localStorage.getItem(LS)) } catch { return null } }
@@ -141,49 +142,3 @@ export default function Vinculos({ session }) {
     </div>
   )
 }
-
-// ── Panel lateral: todos los leads vinculados a una preventa ─────────
-export function Detalle({ preventa: p, usuario, onCerrar, onCambio }) {
-  const [vincs, setVincs] = useState(null)
-  const [msg, setMsg] = useState('')
-  const [leadManual, setLeadManual] = useState('')
-  const [tramite, setTramite] = useState(p.tramite_declarado || '')
-
-  const cargar = useCallback(async () => {
-    const { data, error } = await supabase.from('vinculos_todos').select('*').eq('preventa_id', p.id)
-      .order('es_principal', { ascending: false }).order('fecha_lead', { ascending: false })
-    if (error) setMsg(error.message); else setVincs(data)
-  }, [p.id])
-  useEffect(() => { cargar() }, [cargar])
-
-  async function llamar(fn, args, ok) {
-    setMsg('')
-    const { data, error } = await supabase.rpc(fn, args)
-    if (error) { setMsg(error.message); return }
-    setMsg(typeof ok === 'function' ? ok(data) : ok); await cargar(); onCambio()
-  }
-
-  return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.6)', zIndex: 50, display: 'flex', justifyContent: 'flex-end' }} onClick={onCerrar}>
-      <div style={{ width: 560, maxWidth: '100%', background: '#0d1a0d', borderLeft: '1px solid #253320', overflowY: 'auto', padding: 20 }} onClick={e => e.stopPropagation()}>
-        <div className="filter-bar" style={{ justifyContent: 'space-between' }}>
-          <div>
-            <div style={{ fontSize: 15, fontWeight: 800 }}>{p.nombre || 'Sin nombre'}</div>
-            <div style={{ fontSize: 11, color: '#7a9a72' }}>PV {p.pv} · {p.marca} · {fmtFecha(p.fecha)} · {p.vendedor || 'sin vendedor'} · {p.sucursal}</div>
-          </div>
-          <button className="btn-ghost" onClick={onCerrar}>Cerrar</button>
-        </div>
-        <div style={{ margin: '10px 0' }}><EstadoBadge estado={p.estado} /></div>
-        <div style={{ fontSize: 11, color: '#7a9a72', marginBottom: 12 }}>
-          DNI {p.dni || '—'} · Tel {(p.tels || []).join(', ') || '—'} · {p.email || 'sin email'}{p.conyuge ? ` · Cónyuge: ${p.conyuge}` : ''}
-        </div>
-
-        <div className="section-header"><h2>Leads vinculados</h2><span className="count-badge">{vincs?.length ?? '…'}</span></div>
-        {!vincs ? <Cargando /> : !vincs.length ? <Aviso>Esta preventa no tiene leads vinculados.</Aviso> : vincs.map(v => (
-          <div key={v.vinculo_id} className="card" style={{ marginBottom: 8, borderColor: v.es_principal ? 'rgba(181,224,0,.5)' : undefined }}>
-            <div className="filter-bar" style={{ justifyContent: 'space-between' }}>
-              <div style={{ fontSize: 12, fontWeight: 700 }}>
-                {v.sub_origen} <span style={{ color: '#7a9a72', fontWeight: 400 }}>· {v.origen} · {v.fuente}</span>
-              </div>
-              <div>
-                {v.es_principal && <span className="badge badge-green" style={{ marginRight: 4
