@@ -88,6 +88,12 @@ export const CATALOGOS = [
     ayuda: 'Usuario del CRM (como figura en los leads) ↔ nombre en la preventa. Se completa solo al cruzar; acá se corrige.',
     columnas: [ { campo: 'usuario', titulo: 'Usuario CRM' }, { campo: 'nombre', titulo: 'Nombre en la preventa' }, { campo: 'origen', titulo: 'Origen del dato', opciones: ['auto', 'manual'] } ],
     clave: ['usuario'], nuevo: { origen: 'manual' } },
+  { id: 'excluidos', titulo: 'Vendedores excluidos', tabla: 'vendedores_excluidos', orden: 'nombre',
+    ayuda: 'Preventas de estos vendedores (tal como figuran en la columna VENDEDOR del reporte de preventas) no se contabilizan: La Fábrica y otras que no cuentan. Corré el cruce de nuevo para que se aplique.',
+    columnas: [ { campo: 'nombre', titulo: 'Vendedor (como figura en el reporte)' } ], clave: ['nombre'], nuevo: {} },
+  { id: 'parametros', titulo: 'Parámetros del cruce', tabla: 'parametros', orden: 'clave',
+    ayuda: 'ventana_dias: cuántos días hacia atrás puede estar un lead respecto de la preventa (vale para todas las reglas). Corré el cruce de nuevo para que se aplique.',
+    columnas: [ { campo: 'clave', titulo: 'Parámetro', lectura: true }, { campo: 'valor', titulo: 'Valor' }, { campo: 'descripcion', titulo: 'Qué hace', lectura: true } ], clave: ['clave'], nuevo: {} },
 ]
 
 export const POR_PAGINA = 50
