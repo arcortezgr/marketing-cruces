@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { analizar, guardar, correrCruce, totales, resumen, TIPOS } from '../lib/cargar'
+import { analizar, guardar, correrCruce, nutrirConIA, totales, TIPOS } from '../lib/cargar'
 import { Aviso, Tarjeta } from '../components/ui'
 
 export default function Cargar() {
@@ -10,10 +10,11 @@ export default function Cargar() {
   const [resultado, setResultado] = useState(null)
   const [error, setError] = useState('')
   const [tot, setTot] = useState(null)
+  const [nutriendo, setNutriendo] = useState(false)   // estado del botón IA
+  const [nutriMsg, setNutriMsg] = useState('')         // feedback del botón IA
   const input = useRef()
 
-  const [res, setRes] = useState(null)
-  const refrescar = () => { totales().then(setTot).catch(() => {}); resumen().then(setRes).catch(() => {}) }
+  const refrescar = () => totales().then(setTot).catch(() => {})
   useEffect(() => { refrescar() }, [])
 
   async function agregar(files) {
@@ -45,11 +46,26 @@ export default function Cargar() {
 
   async function soloCruzar() {
     setTrabajando(true); setError(''); setResultado(null); setEstado('Cruzando leads con preventas…')
-    try { setResultado(await correrCruce()); refrescar() } catch (e) { setError(e.message) }
+    try { setResultado(await correrCruce()) } catch (e) { setError(e.message) }
     setEstado(''); setTrabajando(false)
   }
 
+  // Botón "Nutrir con IA" — dispara el pipeline de n8n en segundo plano
+  async function nutrirIA() {
+    setNutriendo(true); setNutriMsg(''); setError('')
+    try {
+      await nutrirConIA()
+      setNutriMsg('Pipeline iniciado. En unos minutos se corregirán orígenes y se completarán teléfonos y mails faltantes.')
+    } catch (e) {
+      setNutriMsg('No se pudo iniciar el pipeline. Verificá que el webhook de n8n esté activo.')
+    }
+    setNutriendo(false)
+  }
+
   const validos = items.filter(i => i.tipo)
+  const pct = resultado && resultado.preventas - resultado.internas > 0
+    ? Math.round(1000 * resultado.vinculadas_digital / (resultado.preventas - resultado.internas)) / 10 : null
+
   return (
     <div style={{ maxWidth: 900 }}>
       <div className="grid grid-cols-5 gap-3 mb-4">
@@ -97,27 +113,50 @@ export default function Cargar() {
       {estado && <div className="mt-4"><Aviso>{estado}</Aviso></div>}
       {error && <div className="mt-4"><Aviso tipo="error">{error}</Aviso></div>}
 
-      {res && (
+      {resultado && (
         <div className="mt-4">
-          {resultado && <Aviso tipo="ok">Cruce terminado.</Aviso>}
+          <Aviso tipo="ok">Cruce terminado. {pct != null && <>El <b>{pct}%</b> de las preventas (sin contar las internas) tiene un lead digital identificado.</>}</Aviso>
           <div className="grid grid-cols-3 gap-3 mt-3">
-            <Tarjeta titulo="Preventas" valor={res.preventas} detalle={`${res.internas} internas o excluidas · ${res.medibles} medibles`} />
-            <Tarjeta titulo="% con origen digital" valor={`${res.pct_digital ?? 0}%`} detalle={`${res.digital} de ${res.medibles} preventas`} color="#B5E000" />
-            <Tarjeta titulo="Con origen digital" valor={res.digital} color="#B5E000" detalle={`${res.digital - (res.digital_por_cita || 0) - (res.digital_por_turnera || 0)} con lead digital concreto · ${res.digital_por_cita || 0} por cita vendedor · ${res.digital_por_turnera || 0} por turnera`} />
-            <Tarjeta titulo="Presencial (De Paso)" valor={res.presencial} detalle="De Paso confirmado por la turnera y otros orígenes" />
-            <Tarjeta titulo="Origen sin asignar" valor={res.sin_asignar} color="#f0a030" detalle={`De Paso fuera de la turnera · ${res.leads_sin_asignar} leads`} />
-            <Tarjeta titulo="Para confirmar" valor={res.posibles} color="#f0a030" detalle="ver pestaña Confirmar" />
-            <Tarjeta titulo="Sin vínculo" valor={res.sin_vinculo} color="#ef5350" />
-            <Tarjeta titulo="Con ingreso a salón" valor={res.con_ingreso} detalle="preventas que figuran en la turnera" />
-            <Tarjeta titulo="Vinculadas por turnera" valor={res.via_turnera} detalle="lead hallado a través del ingreso" />
+            <Tarjeta titulo="Preventas" valor={resultado.preventas} detalle={`${resultado.internas} internas excluidas`} />
+            <Tarjeta titulo="Con lead digital" valor={resultado.vinculadas_digital} color="#B5E000" />
+            <Tarjeta titulo="Con algún vínculo" valor={resultado.vinculadas} />
+            <Tarjeta titulo="Para confirmar" valor={resultado.posibles} color="#f0a030" detalle="ver pestaña Confirmar" />
+            <Tarjeta titulo="Sin vínculo" valor={resultado.sin_vinculo} color="#ef5350" />
+            <Tarjeta titulo="Con ingreso a salón" valor={resultado.con_ingreso ?? 0} detalle="preventas que figuran en la turnera" />
+            <Tarjeta titulo="Vinculadas por turnera" valor={resultado.via_turnera ?? 0} detalle="lead hallado a través del ingreso" />
+            <Tarjeta titulo="Origen sin asignar" valor={resultado.origen_sin_asignar ?? 0} detalle="De Paso fuera de la turnera" />
           </div>
         </div>
       )}
 
-      <div className="mt-6">
-        <button className="btn-ghost" disabled={trabajando} onClick={soloCruzar}>Volver a cruzar sin cargar archivos</button>
-        <span style={{ fontSize: 11, color: '#3a5230', marginLeft: 8 }}>Útil después de corregir el catálogo de vendedores.</span>
+      {/* ── Acciones secundarias ───────────────────────────────── */}
+      <div className="mt-6" style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+        <button className="btn-ghost" disabled={trabajando} onClick={soloCruzar}>
+          Volver a cruzar sin cargar archivos
+        </button>
+        <span style={{ fontSize: 11, color: '#3a5230' }}>Útil después de corregir el catálogo de vendedores.</span>
+
+        <div style={{ width: 1, height: 20, background: '#1e2d1a' }} />
+
+        {/* ── BOTÓN NUTRIR CON IA ───────────────────────────────── */}
+        <button
+          className="btn-primary"
+          disabled={nutriendo || trabajando}
+          onClick={nutrirIA}
+          style={{ background: nutriendo ? '#4a6a44' : '#B5E000', color: '#0d1a0b', fontWeight: 700, fontSize: 12 }}
+        >
+          {nutriendo ? '⏳ Iniciando pipeline IA…' : '✦ Nutrir información con IA'}
+        </button>
+        <span style={{ fontSize: 11, color: '#7a9a72' }}>
+          Corrige orígenes mal asignados y completa teléfonos y mails faltantes usando IA.
+        </span>
       </div>
+
+      {nutriMsg && (
+        <div className="mt-3">
+          <Aviso tipo={nutriMsg.includes('No se pudo') ? 'error' : 'ok'}>{nutriMsg}</Aviso>
+        </div>
+      )}
     </div>
   )
 }
