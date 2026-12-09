@@ -3,11 +3,11 @@ import { supabase } from './supabase'
 import { detectarReporte, leadDesdeCeler, leadDesdeDarwin, leadDesdeDerivado, ingresoDesdeTurnera, preventaDesdePV, leerDerivadoTexto } from './normalizar'
 
 export const TIPOS = {
-  celer:     { nombre: 'Celer · Leads por Facilitadores', tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeCeler,     clave: x => x.fuente + '|' + x.id_externo },
-  darwin:    { nombre: 'Darwin · Conversaciones',        tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeDarwin,   clave: x => x.fuente + '|' + x.id_externo },
-  derivado:  { nombre: 'Derivado · Autodealer',           tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeDerivado,  clave: x => x.fuente + '|' + x.id_externo },
-  turnera:   { nombre: 'Turnera · Ingresos a salones',   tabla: 'ingresos',  conflicto: 'id_externo',        convertir: ingresoDesdeTurnera, clave: x => x.id_externo },
-  preventas: { nombre: 'Preventas · PV Vinculadas',       tabla: 'preventas', conflicto: 'marca,pv',          convertir: preventaDesdePV,    clave: x => x.marca + '|' + x.pv },
+  celer:     { nombre: 'Celer · Leads por Facilitadores',      tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeCeler,     clave: x => x.fuente + '|' + x.id_externo },
+  derivado:  { nombre: 'Derivado · Autodealer',                tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeDerivado,  clave: x => x.fuente + '|' + x.id_externo },
+  darwin:    { nombre: 'Darwin · Conversaciones',              tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeDarwin,   clave: x => x.fuente + '|' + x.id_externo },
+  turnera:   { nombre: 'Turnera · Visitas a la concesionaria', tabla: 'ingresos',  conflicto: 'id_externo',        convertir: ingresoDesdeTurnera, clave: x => x.id_externo },
+  preventas: { nombre: 'Preventas · PV Vinculadas',            tabla: 'preventas', conflicto: 'marca,pv',          convertir: preventaDesdePV,    clave: x => x.marca + '|' + x.pv },
 }
 
 // Lee un archivo (Excel o texto con ";" que se llama .xls) y devuelve sus filas
@@ -21,10 +21,10 @@ export async function leerArchivo(file) {
   }
   let texto = new TextDecoder('utf-8').decode(buf)
   if (texto.includes('�')) texto = new TextDecoder('latin1').decode(buf)
-  const primera = texto.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0]
+  const primera = texto.replace(/^﻿/, '').split(/\r?\n/, 1)[0]
   const esCsvComas = /^"?Name"?,"?Contact"?,/.test(primera)
   if (!esCsvComas && texto.split(/\r?\n/, 3).some(l => l.includes(';'))) return leerDerivadoTexto(texto)
-  const wb = XLSX.read(texto, { type: 'string', cellDates: true })   // CSV común
+  const wb = XLSX.read(texto, { type: 'string', cellDates: true })
   return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: null, raw: true })
 }
 
@@ -52,12 +52,28 @@ export async function guardar(analisis, avance) {
   }
 }
 
+// Corre el cruce de preventas vs leads en Supabase
 export async function correrCruce() {
   const { data, error } = await supabase.rpc('ejecutar_cruce')
   if (error) throw new Error(error.message)
   return data
 }
 
+// Dispara el pipeline de IA en n8n (corrección de origen + enriquecimiento tel/email)
+// Se llama después del cruce — corre en segundo plano, no bloquea la UI
+export async function nutrirConIA() {
+  try {
+    await fetch('https://finanzasgr.app.n8n.cloud/webhook/mkt-nutrir-ia', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    })
+  } catch {
+    // silencioso — el pipeline de IA es un complemento, no bloquea la carga
+  }
+}
+
+// Totales para mostrar en la pantalla Cargar
 export async function totales() {
   const c = async (tabla, f) => {
     let q = supabase.from(tabla).select('*', { count: 'exact', head: true })
@@ -66,14 +82,11 @@ export async function totales() {
     return count ?? 0
   }
   const [celer, derivado, darwin, turnera, preventas] = await Promise.all([
-    c('leads', q => q.eq('fuente', 'celer')), c('leads', q => q.eq('fuente', 'derivado')), c('leads', q => q.eq('fuente', 'darwin')), c('ingresos'), c('preventas'),
+    c('leads', q => q.eq('fuente', 'celer')),
+    c('leads', q => q.eq('fuente', 'derivado')),
+    c('leads', q => q.eq('fuente', 'darwin')),
+    c('ingresos'),
+    c('preventas'),
   ])
   return { celer, derivado, darwin, turnera, preventas }
-}
-
-// Resumen fijo del cruce (vista resumen_cruce): son las tarjetas de la pantalla Cargar
-export async function resumen() {
-  const { data, error } = await supabase.from('resumen_cruce').select('*').single()
-  if (error) throw new Error(error.message)
-  return data
 }
