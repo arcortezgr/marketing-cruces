@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { analizar, guardar, correrCruce, totales, TIPOS } from '../lib/cargar'
+import { analizar, guardar, correrCruce, totales, resumen, TIPOS } from '../lib/cargar'
 import { Aviso, Tarjeta } from '../components/ui'
 
 export default function Cargar() {
@@ -12,7 +12,8 @@ export default function Cargar() {
   const [tot, setTot] = useState(null)
   const input = useRef()
 
-  const refrescar = () => totales().then(setTot).catch(() => {})
+  const [res, setRes] = useState(null)
+  const refrescar = () => { totales().then(setTot).catch(() => {}); resumen().then(setRes).catch(() => {}) }
   useEffect(() => { refrescar() }, [])
 
   async function agregar(files) {
@@ -44,14 +45,11 @@ export default function Cargar() {
 
   async function soloCruzar() {
     setTrabajando(true); setError(''); setResultado(null); setEstado('Cruzando leads con preventas…')
-    try { setResultado(await correrCruce()) } catch (e) { setError(e.message) }
+    try { setResultado(await correrCruce()); refrescar() } catch (e) { setError(e.message) }
     setEstado(''); setTrabajando(false)
   }
 
   const validos = items.filter(i => i.tipo)
-  const pct = resultado && resultado.preventas - resultado.internas > 0
-    ? Math.round(1000 * resultado.vinculadas_digital / (resultado.preventas - resultado.internas)) / 10 : null
-
   return (
     <div style={{ maxWidth: 900 }}>
       <div className="grid grid-cols-5 gap-3 mb-4">
@@ -99,18 +97,19 @@ export default function Cargar() {
       {estado && <div className="mt-4"><Aviso>{estado}</Aviso></div>}
       {error && <div className="mt-4"><Aviso tipo="error">{error}</Aviso></div>}
 
-      {resultado && (
+      {res && (
         <div className="mt-4">
-          <Aviso tipo="ok">Cruce terminado. {pct != null && <>El <b>{pct}%</b> de las preventas (sin contar las internas) tiene un lead digital identificado.</>}</Aviso>
+          {resultado && <Aviso tipo="ok">Cruce terminado.</Aviso>}
           <div className="grid grid-cols-3 gap-3 mt-3">
-            <Tarjeta titulo="Preventas" valor={resultado.preventas} detalle={`${resultado.internas} internas excluidas`} />
-            <Tarjeta titulo="Con lead digital" valor={resultado.vinculadas_digital} color="#B5E000" />
-            <Tarjeta titulo="Con algún vínculo" valor={resultado.vinculadas} />
-            <Tarjeta titulo="Para confirmar" valor={resultado.posibles} color="#f0a030" detalle="ver pestaña Confirmar" />
-            <Tarjeta titulo="Sin vínculo" valor={resultado.sin_vinculo} color="#ef5350" />
-            <Tarjeta titulo="Con ingreso a salón" valor={resultado.con_ingreso ?? 0} detalle="preventas que figuran en la turnera" />
-            <Tarjeta titulo="Vinculadas por turnera" valor={resultado.via_turnera ?? 0} detalle="lead hallado a través del ingreso" />
-            <Tarjeta titulo="Origen sin asignar" valor={resultado.origen_sin_asignar ?? 0} detalle="De Paso fuera de la turnera" />
+            <Tarjeta titulo="Preventas" valor={res.preventas} detalle={`${res.internas} internas o excluidas · ${res.medibles} medibles`} />
+            <Tarjeta titulo="% con origen digital" valor={`${res.pct_digital ?? 0}%`} detalle={`${res.digital} de ${res.medibles} preventas`} color="#B5E000" />
+            <Tarjeta titulo="Con origen digital" valor={res.digital} color="#B5E000" detalle={res.digital_por_turnera ? `${res.digital_por_turnera} por turnera (sin lead identificado)` : 'lead digital identificado'} />
+            <Tarjeta titulo="Presencial (De Paso)" valor={res.presencial} detalle="De Paso confirmado por la turnera y otros orígenes" />
+            <Tarjeta titulo="Origen sin asignar" valor={res.sin_asignar} color="#f0a030" detalle={`De Paso fuera de la turnera · ${res.leads_sin_asignar} leads`} />
+            <Tarjeta titulo="Para confirmar" valor={res.posibles} color="#f0a030" detalle="ver pestaña Confirmar" />
+            <Tarjeta titulo="Sin vínculo" valor={res.sin_vinculo} color="#ef5350" />
+            <Tarjeta titulo="Con ingreso a salón" valor={res.con_ingreso} detalle="preventas que figuran en la turnera" />
+            <Tarjeta titulo="Vinculadas por turnera" valor={res.via_turnera} detalle="lead hallado a través del ingreso" />
           </div>
         </div>
       )}
