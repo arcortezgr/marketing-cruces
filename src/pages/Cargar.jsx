@@ -103,7 +103,7 @@ export default function Cargar() {
           <div className="grid grid-cols-3 gap-3 mt-3">
             <Tarjeta titulo="Preventas" valor={res.preventas} detalle={`${res.internas} internas o excluidas · ${res.medibles} medibles`} />
             <Tarjeta titulo="% con origen digital" valor={`${res.pct_digital ?? 0}%`} detalle={`${res.digital} de ${res.medibles} preventas`} color="#B5E000" />
-            <Tarjeta titulo="Con origen digital" valor={res.digital} color="#B5E000" detalle={res.digital_por_turnera ? `${res.digital_por_turnera} por turnera (sin lead identificado)` : 'lead digital identificado'} />
+            <Tarjeta titulo="Con origen digital" valor={res.digital} color="#B5E000" detalle={`${res.digital - (res.digital_por_cita || 0) - (res.digital_por_turnera || 0)} con lead digital concreto · ${res.digital_por_cita || 0} por cita vendedor · ${res.digital_por_turnera || 0} por turnera`} />
             <Tarjeta titulo="Presencial (De Paso)" valor={res.presencial} detalle="De Paso confirmado por la turnera y otros orígenes" />
             <Tarjeta titulo="Origen sin asignar" valor={res.sin_asignar} color="#f0a030" detalle={`De Paso fuera de la turnera · ${res.leads_sin_asignar} leads`} />
             <Tarjeta titulo="Para confirmar" valor={res.posibles} color="#f0a030" detalle="ver pestaña Confirmar" />
