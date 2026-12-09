@@ -32,6 +32,8 @@ export function normTel(v) {
 // ── DNI / CUIL / CUIT ───────────────────────────────────────
 // CUIL de persona (20/23/24/27-XXXXXXXX-X) → los 8 del medio son el DNI.
 // CUIT de empresa (30/33/34) → no es DNI.
+// DNI de relleno que cargan los vendedores cuando no lo tienen: se descartan (el lead se vincula por otros datos)
+const DNI_RELLENO = new Set(['12345678', '1234567', '123456789', '87654321', '7654321', '11223344', '12341234', '12121212', '10101010'])
 export function normDni(v) {
   let d = soloDigitos(v)
   if (d.length === 11) {
@@ -39,7 +41,7 @@ export function normDni(v) {
     else return null
   }
   d = d.replace(/^0+/, '')
-  if (d.length < 6 || d.length > 8 || esBasura(d)) return null
+  if (d.length < 6 || d.length > 8 || esBasura(d) || DNI_RELLENO.has(d)) return null
   return d
 }
 export const esCuitEmpresa = v => ['30', '33', '34'].includes(soloDigitos(v).slice(0, 2)) && soloDigitos(v).length === 11
@@ -59,7 +61,7 @@ export function normEmail(v) {
 const NO_NOMBRE = new Set(['SRL', 'SAS', 'SOCIEDAD', 'ANONIMA', 'DEL', 'LOS', 'LAS'])
 export function tokensNombre(v) {
   if (!v) return []
-  const s = String(v).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+  const s = String(v).normalize('NFKD').replace(/[̀-ͯ]/g, '').toUpperCase()
   return [...new Set(s.match(/[A-Z]{3,}/g) || [])].filter(t => !NO_NOMBRE.has(t)).sort()
 }
 
@@ -166,6 +168,50 @@ export function leadDesdeCeler(r) {
   }
 }
 
+// ── Conversaciones de Darwin (export CSV por marca) ─────────
+// Trae teléfono (WhatsApp) y nombre; no trae DNI ni mail. "Transferred to" es el asesor al que se derivó.
+export function leadDesdeDarwin(r) {
+  const contacto = soloDigitos(r['Contact'])
+  const fecha = normFecha(r['Created At'])
+  if (!contacto || !fecha) return null
+  const tel = normTel(contacto)
+  const tels = limpiarLista([tel])
+  const nombreDicho = txt(r['Nombre']), nombrePerfil = txt(r['Name'])
+  const tokens = limpiarLista([...tokensNombre(nombreDicho), ...tokensNombre(nombrePerfil)]).sort()
+  const claveNom = clave(tokensNombre(nombreDicho)) || clave(tokensNombre(nombrePerfil))
+  const origen = txt(r['Source']) || 'Sin dato'
+  const canal = txt(r['Channel Name'])
+  return {
+    fuente: 'darwin',
+    id_externo: `${contacto}|${canal || ''}|${fecha}`,
+    tramite: null,
+    fecha,
+    nombre: nombreDicho || nombrePerfil,
+    nombre_tokens: tokens,
+    nombre_clave: claveNom,
+    dnis: [],
+    tels,
+    tels8: ultimos8(tels),
+    tels7: ultimos7(tels),
+    emails: [],
+    emails_base: [],
+    origen_crudo: 'Internet',
+    sub_origen_crudo: origen,
+    origen_fuente: 'darwin',
+    origen_valor: origen,
+    campana: null,
+    sistema: 'Darwin',
+    vendedor: null,
+    facilitador: txt(r['Transferred to']),
+    setter: canal,
+    unidad: null,
+    pagina_url: null,
+    anuncio_link: txt(r['Link']),
+    anuncio_texto: txt(r['Interest']) || txt(r['Product Suggested']),
+    consulta: [txt(r['Marca']), txt(r['Interest']), txt(r['Tipo_compra']), txt(r['Pipeline'])].filter(Boolean).join(' · ') || null,
+  }
+}
+
 // ── Reporte "Derivado" (Autodealer / CRM) ───────────────────
 export function leadDesdeDerivado(r) {
   const id = txt(r['Nro Tramite'])
@@ -249,12 +295,52 @@ export function preventaDesdePV(r) {
   }
 }
 
+// ── Reporte "Ingreso a salones" (turnera) ───────────────────
+// Es un COMPLEMENTO: no es un origen ni un lead. Sirve para:
+//   1) confirmar qué leads "De Paso" realmente pasaron por el salón (los que no figuran quedan "Sin definir"), y
+//   2) hacer de puente preventa → ingreso → lead original (por trámite, DNI, teléfono o mail).
+// Se descartan solo los turnos BORRADO. Columna "Cuit" = DNI/CUIT del cliente; "N Tramite" = trámite del lead.
+export function ingresoDesdeTurnera(r) {
+  const id = txt(r['IDTURNO'])
+  if (!id) return null
+  const estado = txt(r['Estado'])
+  if (!estado || /BORRADO/i.test(estado)) return null
+  const nombre = txt(r['Nombre cliente'])
+  if (nombre && /NO USAR/i.test(nombre)) return null
+  const tokens = tokensNombre(nombre)
+  const tels = limpiarLista([normTel(r['Celular'])])
+  const email = normEmail(r['Correo'])
+  const tr = soloDigitos(r['N Tramite'])
+  return {
+    id_externo: id,
+    fecha: normFecha(r['Fecha turno']),
+    nombre,
+    nombre_tokens: tokens,
+    nombre_clave: clave(tokens),
+    dnis: limpiarLista([normDni(r['Cuit'])]),
+    tels,
+    tels8: ultimos8(tels),
+    tels7: ultimos7(tels),
+    emails: limpiarLista([email]),
+    emails_base: limpiarLista([emailBase(email)]),
+    tramite: tr.length >= 5 && !/^0+$/.test(tr) ? tr : null,
+    estado,
+    salon: txt(r['Salon']),
+    lead_internet: /internet/i.test(txt(r['Lead Internet']) || ''),
+    registro_por: txt(r['Usuario registró']),
+    turno_por: txt(r['Usuario levantó turno']),
+    detalle: txt(r['Detalle'])?.slice(0, 500) || null,
+  }
+}
+
 // Qué reporte es, mirando sus columnas
 export function detectarReporte(fila) {
   const cols = Object.keys(fila || {})
   if (cols.includes('PV/SOLICITUD') || cols.includes('TOTALPREVENTA')) return 'preventas'
   if (cols.includes('Nro Tramite') && cols.includes('Sub Origen')) return 'derivado'
   if (cols.includes('JOB_SEQ') || cols.includes('TELNUMERO')) return 'celer'
+  if (cols.includes('Contact') && cols.includes('Created At') && cols.includes('Channel Name')) return 'darwin'
+  if (cols.includes('IDTURNO') && cols.includes('N Tramite')) return 'turnera'
   return null
 }
 
@@ -263,7 +349,7 @@ export function detectarReporte(fila) {
 // Se corrige buscando dónde quedó la columna Origen (valores conocidos).
 const ORIGENES_DERIVADO = new Set(['Internet', 'De Paso', 'Llamados entrantes', 'Cita Vendedor', 'Entrante', 'Saliente', 'Compra'])
 export function leerDerivadoTexto(texto) {
-  const lineas = texto.replace(/^\uFEFF/, '').split(/\r?\n/)
+  const lineas = texto.replace(/^﻿/, '').split(/\r?\n/)
   if (/^sep=/i.test(lineas[0])) lineas.shift()
   const cab = lineas.shift().split(';').map(s => s.trim())
   const iCom = cab.indexOf('Comentario Derivado'), iOri = cab.indexOf('Origen')
