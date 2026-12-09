@@ -70,3 +70,10 @@ export async function totales() {
   ])
   return { celer, derivado, darwin, turnera, preventas }
 }
+
+// Resumen fijo del cruce (vista resumen_cruce): son las tarjetas de la pantalla Cargar
+export async function resumen() {
+  const { data, error } = await supabase.from('resumen_cruce').select('*').single()
+  if (error) throw new Error(error.message)
+  return data
+}
