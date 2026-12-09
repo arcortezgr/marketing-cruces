@@ -54,9 +54,11 @@ export default function Cargar() {
 
   return (
     <div style={{ maxWidth: 900 }}>
-      <div className="grid grid-cols-3 gap-3 mb-4">
+      <div className="grid grid-cols-5 gap-3 mb-4">
         <Tarjeta titulo="Leads Celer" valor={tot ? tot.celer.toLocaleString('es-AR') : '…'} detalle="en la base" />
         <Tarjeta titulo="Leads Derivado" valor={tot ? tot.derivado.toLocaleString('es-AR') : '…'} detalle="en la base" />
+        <Tarjeta titulo="Conversaciones Darwin" valor={tot ? (tot.darwin ?? 0).toLocaleString('es-AR') : '…'} detalle="en la base" />
+        <Tarjeta titulo="Ingresos turnera" valor={tot ? (tot.turnera ?? 0).toLocaleString('es-AR') : '…'} detalle="visitas a salones" />
         <Tarjeta titulo="Preventas" valor={tot ? tot.preventas.toLocaleString('es-AR') : '…'} detalle="en la base" />
       </div>
 
@@ -66,7 +68,7 @@ export default function Cargar() {
         onDragLeave={() => setOver(false)}
         onDrop={e => { e.preventDefault(); setOver(false); agregar([...e.dataTransfer.files]) }}>
         <div style={{ fontSize: 14, fontWeight: 700 }}>Arrastrá acá los reportes o hacé clic para elegirlos</div>
-        <div style={{ fontSize: 11, color: '#7a9a72', marginTop: 4 }}>Celer (Leads por Facilitadores) · Derivado · PV Vinculadas — se detecta solo cuál es cada uno. Podés subir varios a la vez.</div>
+        <div style={{ fontSize: 11, color: '#7a9a72', marginTop: 4 }}>Celer (Leads por Facilitadores) · Derivado · Darwin (conversaciones) · Turnera (ingresos a salones) · PV Vinculadas — se detecta solo cuál es cada uno. Podés subir varios a la vez.</div>
         <input ref={input} type="file" multiple accept=".xls,.xlsx,.csv,.txt" style={{ display: 'none' }}
           onChange={e => { agregar([...e.target.files]); e.target.value = '' }} />
       </div>
@@ -106,6 +108,9 @@ export default function Cargar() {
             <Tarjeta titulo="Con algún vínculo" valor={resultado.vinculadas} />
             <Tarjeta titulo="Para confirmar" valor={resultado.posibles} color="#f0a030" detalle="ver pestaña Confirmar" />
             <Tarjeta titulo="Sin vínculo" valor={resultado.sin_vinculo} color="#ef5350" />
+            <Tarjeta titulo="Con ingreso a salón" valor={resultado.con_ingreso ?? 0} detalle="preventas que figuran en la turnera" />
+            <Tarjeta titulo="Vinculadas por turnera" valor={resultado.via_turnera ?? 0} detalle="lead hallado a través del ingreso" />
+            <Tarjeta titulo="Origen sin asignar" valor={resultado.origen_sin_asignar ?? 0} detalle="De Paso fuera de la turnera" />
           </div>
         </div>
       )}
