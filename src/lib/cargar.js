@@ -1,10 +1,12 @@
 import * as XLSX from 'xlsx'
 import { supabase } from './supabase'
-import { detectarReporte, leadDesdeCeler, leadDesdeDerivado, preventaDesdePV, leerDerivadoTexto } from './normalizar'
+import { detectarReporte, leadDesdeCeler, leadDesdeDarwin, leadDesdeDerivado, ingresoDesdeTurnera, preventaDesdePV, leerDerivadoTexto } from './normalizar'
 
 export const TIPOS = {
   celer:     { nombre: 'Celer · Leads por Facilitadores', tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeCeler,     clave: x => x.fuente + '|' + x.id_externo },
+  darwin:    { nombre: 'Darwin · Conversaciones',        tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeDarwin,   clave: x => x.fuente + '|' + x.id_externo },
   derivado:  { nombre: 'Derivado · Autodealer',           tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeDerivado,  clave: x => x.fuente + '|' + x.id_externo },
+  turnera:   { nombre: 'Turnera · Ingresos a salones',   tabla: 'ingresos',  conflicto: 'id_externo',        convertir: ingresoDesdeTurnera, clave: x => x.id_externo },
   preventas: { nombre: 'Preventas · PV Vinculadas',       tabla: 'preventas', conflicto: 'marca,pv',          convertir: preventaDesdePV,    clave: x => x.marca + '|' + x.pv },
 }
 
@@ -18,8 +20,10 @@ export async function leerArchivo(file) {
     return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: null, raw: true })
   }
   let texto = new TextDecoder('utf-8').decode(buf)
-  if (texto.includes('\uFFFD')) texto = new TextDecoder('latin1').decode(buf)
-  if (texto.split(/\r?\n/, 3).some(l => l.includes(';'))) return leerDerivadoTexto(texto)
+  if (texto.includes('�')) texto = new TextDecoder('latin1').decode(buf)
+  const primera = texto.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0]
+  const esCsvComas = /^"?Name"?,"?Contact"?,/.test(primera)
+  if (!esCsvComas && texto.split(/\r?\n/, 3).some(l => l.includes(';'))) return leerDerivadoTexto(texto)
   const wb = XLSX.read(texto, { type: 'string', cellDates: true })   // CSV común
   return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: null, raw: true })
 }
@@ -61,8 +65,8 @@ export async function totales() {
     const { count } = await q
     return count ?? 0
   }
-  const [celer, derivado, preventas] = await Promise.all([
-    c('leads', q => q.eq('fuente', 'celer')), c('leads', q => q.eq('fuente', 'derivado')), c('preventas'),
+  const [celer, derivado, darwin, turnera, preventas] = await Promise.all([
+    c('leads', q => q.eq('fuente', 'celer')), c('leads', q => q.eq('fuente', 'derivado')), c('leads', q => q.eq('fuente', 'darwin')), c('ingresos'), c('preventas'),
   ])
-  return { celer, derivado, preventas }
+  return { celer, derivado, darwin, turnera, preventas }
 }
