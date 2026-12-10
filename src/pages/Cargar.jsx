@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { analizar, guardar, correrCruce, totales, resumen, TIPOS } from '../lib/cargar'
+import { analizar, guardar, correrCruce, nutrirConIA, totales, resumen, TIPOS } from '../lib/cargar'
 import { Aviso, Tarjeta } from '../components/ui'
 
 export default function Cargar() {
@@ -15,6 +15,12 @@ export default function Cargar() {
   const [res, setRes] = useState(null)
   const refrescar = () => { totales().then(setTot).catch(() => {}); resumen().then(setRes).catch(() => {}) }
   useEffect(() => { refrescar() }, [])
+
+  async function nutrir() {
+    setTrabajando(true); setError(''); setEstado('Buscando leads con datos incompletos en el campo Consulta…')
+    try { await nutrirConIA(); setEstado('') } catch (e) { setError(e.message) }
+    setEstado(''); setTrabajando(false)
+  }
 
   async function agregar(files) {
     setError(''); setResultado(null)
@@ -117,6 +123,11 @@ export default function Cargar() {
       <div className="mt-6">
         <button className="btn-ghost" disabled={trabajando} onClick={soloCruzar}>Volver a cruzar sin cargar archivos</button>
         <span style={{ fontSize: 11, color: '#3a5230', marginLeft: 8 }}>Útil después de corregir el catálogo de vendedores.</span>
+      </div>
+
+      <div className="mt-3">
+        <button className="btn-ghost" disabled={trabajando} onClick={nutrir}>✦ Enriquecer leads con IA</button>
+        <span style={{ fontSize: 11, color: '#3a5230', marginLeft: 8 }}>Completa teléfonos y emails faltantes leyendo el campo Consulta. Corré el cruce después.</span>
       </div>
     </div>
   )
