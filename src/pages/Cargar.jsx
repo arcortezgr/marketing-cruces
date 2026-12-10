@@ -1,312 +1,123 @@
-import { useState } from 'react'
-import * as XLSX from 'xlsx'
-import { TIPOS, cargarReporte } from '../lib/cargar'
-
-const GREEN  = '#B5E000'
-const BLUE   = '#338ced'
-const DARK   = '#172314'
-const BORDER = '#1e2d1a'
-const TEXT   = '#e8f5e2'
-const MUTED  = '#7a9a72'
-const DIM    = '#4a6a44'
-const RED    = '#ef5350'
-const ORANGE = '#f0a030'
-
-// ── Normalizar teléfono: últimos 8 dígitos ────────────────────────────────
-function normTel(v) {
-  if (!v) return null
-  const d = String(v).replace(/\D/g, '')
-  return d.length >= 7 ? d.slice(-8) : null
-}
-
-// ── Normalizar email ──────────────────────────────────────────────────────
-function normEmail(v) {
-  if (!v) return null
-  const m = String(v).trim().toLowerCase()
-  return m.includes('@') ? m : null
-}
-
-// ── Normalizar DNI ────────────────────────────────────────────────────────
-function normDNI(v) {
-  if (!v) return null
-  const d = String(v).replace(/\D/g, '')
-  return d.length >= 7 ? d : null
-}
-
-// ── Leer Excel y devolver filas como objetos ──────────────────────────────
-function leerExcel(archivo) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = e => {
-      try {
-        const wb   = XLSX.read(e.target.result, { type: 'array' })
-        const ws   = wb.Sheets[wb.SheetNames[0]]
-        const rows = XLSX.utils.sheet_to_json(ws, { defval: '' })
-        resolve(rows)
-      } catch (err) {
-        reject(err)
-      }
-    }
-    reader.onerror = reject
-    reader.readAsArrayBuffer(archivo)
-  })
-}
-
-// ── Cruce en memoria ──────────────────────────────────────────────────────
-function ejecutarCruceLocal(leads, preventas) {
-  // Indexar preventas por tel (3 columnas), email y DNI
-  const porTel   = new Map()
-  const porEmail = new Map()
-  const porDNI   = new Map()
-
-  for (const p of preventas) {
-    const r = {}
-    for (const k of Object.keys(p)) r[k.toLowerCase().replace(/[\s\/]/g, '_')] = p[k]
-
-    const tels = [
-      normTel(r['celular_personal']),
-      normTel(r['telefono_personal']),
-      normTel(r['telefono_laboral']),
-      normTel(r['celular_laboral']),
-    ].filter(Boolean)
-
-    const email = normEmail(r['email'])
-    const dni   = normDNI(r['dni'] || r['cuil_cuit'])
-    const pv    = r['pv_solicitud'] || r['pvsolicitud'] || ''
-    const fecha = r['fecha'] || ''
-    const nombre = r['nombre'] || ''
-
-    const preventa = { pv, fecha, nombre, email, tels, dni }
-
-    tels.forEach(t => { if (!porTel.has(t))   porTel.set(t, []);   porTel.get(t).push(preventa)   })
-    if (email) {        if (!porEmail.has(email)) porEmail.set(email, []); porEmail.get(email).push(preventa) }
-    if (dni)   {        if (!porDNI.has(dni))   porDNI.set(dni, []);   porDNI.get(dni).push(preventa)   }
-  }
-
-  // Cruzar leads
-  let vinculadas        = 0
-  let sin_vinculo       = 0
-  let vinculadas_digital = 0
-  const detalle = []
-
-  for (const lead of leads) {
-    const tels   = (lead.tels  || []).map(t => normTel(t)).filter(Boolean)
-    const emails = (lead.emails || []).map(e => normEmail(e)).filter(Boolean)
-    const dni    = normDNI(lead.dni)
-
-    let match = null
-
-    // Buscar por tel
-    for (const t of tels) {
-      if (porTel.has(t)) { match = { via: 'tel', preventa: porTel.get(t)[0] }; break }
-    }
-    // Buscar por email
-    if (!match) {
-      for (const e of emails) {
-        if (porEmail.has(e)) { match = { via: 'email', preventa: porEmail.get(e)[0] }; break }
-      }
-    }
-    // Buscar por DNI
-    if (!match && dni && porDNI.has(dni)) {
-      match = { via: 'dni', preventa: porDNI.get(dni)[0] }
-    }
-
-    if (match) {
-      vinculadas++
-      if (['celer', 'derivado'].includes(lead.fuente)) vinculadas_digital++
-      detalle.push({ lead, match })
-    } else {
-      sin_vinculo++
-    }
-  }
-
-  return {
-    total_leads:        leads.length,
-    total_preventas:    preventas.length,
-    vinculadas,
-    vinculadas_digital,
-    sin_vinculo,
-    tasa_digital:       preventas.length > 0
-      ? Math.round((vinculadas_digital / preventas.length) * 1000) / 10
-      : 0,
-    detalle,
-  }
-}
+import { useState, useRef, useEffect } from 'react'
+import { analizar, guardar, correrCruce, totales, resumen, TIPOS } from '../lib/cargar'
+import { Aviso, Tarjeta } from '../components/ui'
 
 export default function Cargar() {
-  const [archivoLeads,     setArchivoLeads]     = useState(null)
-  const [tipoLeads,        setTipoLeads]        = useState('')
-  const [archivoPreventas, setArchivoPreventas] = useState(null)
-  const [cargando,         setCargando]         = useState(false)
-  const [cruzando,         setCruzando]         = useState(false)
-  const [resultadoCarga,   setResultadoCarga]   = useState(null)
-  const [resultadoCruce,   setResultadoCruce]   = useState(null)
-  const [error,            setError]            = useState(null)
+  const [items, setItems] = useState([])        // archivos analizados
+  const [over, setOver] = useState(false)
+  const [estado, setEstado] = useState('')      // texto de avance
+  const [trabajando, setTrabajando] = useState(false)
+  const [resultado, setResultado] = useState(null)
+  const [error, setError] = useState('')
+  const [tot, setTot] = useState(null)
+  const input = useRef()
 
-  // ── Paso 1: cargar leads en Supabase ─────────────────────────────────────
-  async function handleCargar(e) {
-    e.preventDefault()
-    if (!archivoLeads || !tipoLeads) return
-    setCargando(true)
-    setError(null)
-    setResultadoCarga(null)
-    setResultadoCruce(null)
-    try {
-      const res = await cargarReporte(archivoLeads, tipoLeads)
-      setResultadoCarga(res)
-    } catch (err) {
-      setError(err.message || 'Error al cargar el archivo')
-    } finally {
-      setCargando(false)
+  const [res, setRes] = useState(null)
+  const refrescar = () => { totales().then(setTot).catch(() => {}); resumen().then(setRes).catch(() => {}) }
+  useEffect(() => { refrescar() }, [])
+
+  async function agregar(files) {
+    setError(''); setResultado(null)
+    const nuevos = []
+    for (const f of files) {
+      setEstado(`Leyendo ${f.name}…`)
+      try { nuevos.push(await analizar(f)) } catch (e) { nuevos.push({ file: f, tipo: null, filas: 0, registros: [], error: e.message }) }
     }
+    setEstado('')
+    setItems(v => [...v, ...nuevos])
   }
 
-  // ── Paso 2: cruce en memoria ──────────────────────────────────────────────
-  async function handleCruce() {
-    if (!archivoLeads || !archivoPreventas) return
-    setCruzando(true)
-    setError(null)
-    setResultadoCruce(null)
+  async function procesar() {
+    setTrabajando(true); setError(''); setResultado(null)
     try {
-      const [rowsLeads, rowsPreventas] = await Promise.all([
-        leerExcel(archivoLeads),
-        leerExcel(archivoPreventas),
-      ])
-
-      // Normalizar leads del Excel (mismas columnas que el reporte)
-      const leads = rowsLeads.map(row => {
-        const r = {}
-        for (const k of Object.keys(row)) r[k.toLowerCase().replace(/[\s\/]/g, '_')] = row[k]
-        const codArea = String(r['telcodarea'] || '').replace(/\D/g, '')
-        const numTel  = String(r['telnumero']  || '').replace(/\D/g, '')
-        const telCompleto = numTel.length >= 6 ? (codArea + numTel) : ''
-        return {
-          fuente: tipoLeads,
-          nombre: `${r['nombre'] || ''} ${r['apellido'] || ''}`.trim(),
-          tels:   telCompleto ? [telCompleto] : [],
-          emails: r['email'] ? [r['email'].toLowerCase().trim()] : [],
-          dni:    String(r['dni'] || '').replace(/\D/g, '') || null,
-        }
-      }).filter(l => l.tels.length || l.emails.length || l.dni)
-
-      const resultado = ejecutarCruceLocal(leads, rowsPreventas)
-      setResultadoCruce(resultado)
-    } catch (err) {
-      setError(err.message || 'Error al ejecutar el cruce')
-    } finally {
-      setCruzando(false)
-    }
+      // primero leads, al final preventas
+      const orden = [...items].filter(i => i.tipo).sort((a, b) => (a.tipo === 'preventas') - (b.tipo === 'preventas'))
+      for (const it of orden) {
+        await guardar(it, (n, t) => setEstado(`Guardando ${it.file.name}: ${n.toLocaleString('es-AR')} de ${t.toLocaleString('es-AR')}`))
+      }
+      setEstado('Cruzando leads con preventas… (puede tardar unos segundos)')
+      setResultado(await correrCruce())
+      setItems([])
+      refrescar()
+    } catch (e) { setError(e.message) }
+    setEstado(''); setTrabajando(false)
   }
 
-  const r = resultadoCruce
+  async function soloCruzar() {
+    setTrabajando(true); setError(''); setResultado(null); setEstado('Cruzando leads con preventas…')
+    try { setResultado(await correrCruce()); refrescar() } catch (e) { setError(e.message) }
+    setEstado(''); setTrabajando(false)
+  }
 
+  const validos = items.filter(i => i.tipo)
   return (
-    <div style={{ padding: '24px', maxWidth: 680, margin: '0 auto', fontFamily: 'system-ui, sans-serif' }}>
-      <h2 style={{ color: GREEN, marginBottom: 24 }}>Marketing · Cruce de reportes</h2>
-
-      {/* ── Formulario ── */}
-      <div style={{ background: DARK, border: `1px solid ${BORDER}`, borderRadius: 12, padding: 20, marginBottom: 16 }}>
-        <p style={{ color: TEXT, fontWeight: 600, marginBottom: 16 }}>Paso 1 — Cargar reporte de leads</p>
-
-        <form onSubmit={handleCargar} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 13, color: MUTED }}>Tipo</span>
-            <select value={tipoLeads} onChange={e => setTipoLeads(e.target.value)} required
-              style={{ background: '#0d1a0b', border: `1px solid ${BORDER}`, color: TEXT, borderRadius: 6, padding: '8px 12px', fontSize: 14 }}>
-              <option value="">Seleccioná…</option>
-              {Object.entries(TIPOS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-            </select>
-          </label>
-
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span style={{ fontSize: 13, color: MUTED }}>Archivo de leads (.xlsx)</span>
-            <input type="file" accept=".xlsx,.xls,.csv" required
-              onChange={e => { setArchivoLeads(e.target.files[0]); setResultadoCruce(null) }}
-              style={{ background: '#0d1a0b', border: `1px solid ${BORDER}`, color: TEXT, borderRadius: 6, padding: '8px 12px', fontSize: 14 }} />
-          </label>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <button type="submit" disabled={cargando || !archivoLeads || !tipoLeads}
-              style={{ background: cargando ? DIM : GREEN, color: '#0d1a0b', border: 'none', borderRadius: 8,
-                padding: '9px 20px', fontSize: 14, fontWeight: 700, cursor: cargando ? 'not-allowed' : 'pointer' }}>
-              {cargando ? 'Guardando…' : 'Guardar en base'}
-            </button>
-            {resultadoCarga && (
-              <span style={{ fontSize: 13, color: GREEN }}>✓ {resultadoCarga.insertados} leads guardados</span>
-            )}
-          </div>
-        </form>
+    <div style={{ maxWidth: 900 }}>
+      <div className="grid grid-cols-5 gap-3 mb-4">
+        <Tarjeta titulo="Leads Celer" valor={tot ? tot.celer.toLocaleString('es-AR') : '…'} detalle="en la base" />
+        <Tarjeta titulo="Leads Derivado" valor={tot ? tot.derivado.toLocaleString('es-AR') : '…'} detalle="en la base" />
+        <Tarjeta titulo="Conversaciones Darwin" valor={tot ? (tot.darwin ?? 0).toLocaleString('es-AR') : '…'} detalle="en la base" />
+        <Tarjeta titulo="Ingresos turnera" valor={tot ? (tot.turnera ?? 0).toLocaleString('es-AR') : '…'} detalle="visitas a salones" />
+        <Tarjeta titulo="Preventas" valor={tot ? tot.preventas.toLocaleString('es-AR') : '…'} detalle="en la base" />
       </div>
 
-      {/* ── Cruce ── */}
-      <div style={{ background: DARK, border: `1px solid ${BORDER}`, borderRadius: 12, padding: 20, marginBottom: 16 }}>
-        <p style={{ color: TEXT, fontWeight: 600, marginBottom: 4 }}>Paso 2 — Cruzar con preventas</p>
-        <p style={{ color: DIM, fontSize: 12, marginBottom: 16 }}>
-          El reporte de preventas no se guarda — solo se usa para calcular el cruce.
-        </p>
-
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
-          <span style={{ fontSize: 13, color: MUTED }}>Reporte de preventas (.xlsx)</span>
-          <input type="file" accept=".xlsx,.xls,.csv"
-            onChange={e => { setArchivoPreventas(e.target.files[0]); setResultadoCruce(null) }}
-            style={{ background: '#0d1a0b', border: `1px solid ${BORDER}`, color: TEXT, borderRadius: 6, padding: '8px 12px', fontSize: 14 }} />
-        </label>
-
-        <button onClick={handleCruce}
-          disabled={cruzando || !archivoLeads || !archivoPreventas}
-          style={{ background: (!archivoLeads || !archivoPreventas) ? '#1a2a1a' : cruzando ? DIM : BLUE,
-            color: (!archivoLeads || !archivoPreventas) ? MUTED : '#fff',
-            border: 'none', borderRadius: 8, padding: '9px 20px', fontSize: 14, fontWeight: 700,
-            cursor: (cruzando || !archivoLeads || !archivoPreventas) ? 'not-allowed' : 'pointer' }}>
-          {cruzando ? 'Cruzando…' : '⟳ Ejecutar cruce'}
-        </button>
-
-        {/* ── Resultado ── */}
-        {r && (
-          <div style={{ marginTop: 20, paddingTop: 20, borderTop: `1px solid ${BORDER}` }}>
-            {/* KPI principal */}
-            <div style={{ display: 'flex', gap: 24, alignItems: 'center', marginBottom: 16, flexWrap: 'wrap' }}>
-              <div style={{ textAlign: 'center' }}>
-                <div style={{ fontSize: 40, fontWeight: 800, color: GREEN, lineHeight: 1 }}>{r.tasa_digital}%</div>
-                <div style={{ fontSize: 12, color: DIM, marginTop: 4 }}>origen digital</div>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <Row label="Vinculadas digital" value={r.vinculadas_digital} color={GREEN} />
-                <Row label="Total vinculadas"   value={r.vinculadas}         color={TEXT}  />
-                <Row label="Sin vínculo"        value={r.sin_vinculo}        color={RED}   />
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <Row label="Leads procesados"  value={r.total_leads}      color={MUTED} />
-                <Row label="Total preventas"   value={r.total_preventas}  color={MUTED} />
-              </div>
-            </div>
-
-            {/* Barra de conversión */}
-            <div style={{ background: '#0d1a0b', borderRadius: 6, height: 8, overflow: 'hidden' }}>
-              <div style={{ background: GREEN, height: '100%',
-                width: `${Math.min(r.tasa_digital, 100)}%`, transition: 'width 0.6s ease' }} />
-            </div>
-            <p style={{ fontSize: 11, color: DIM, marginTop: 6 }}>
-              {r.vinculadas_digital} de {r.total_preventas} preventas con origen digital confirmado
-            </p>
-          </div>
-        )}
+      <div className={`dropzone ${over ? 'active' : ''} ${items.length ? 'filled' : ''}`}
+        onClick={() => input.current.click()}
+        onDragOver={e => { e.preventDefault(); setOver(true) }}
+        onDragLeave={() => setOver(false)}
+        onDrop={e => { e.preventDefault(); setOver(false); agregar([...e.dataTransfer.files]) }}>
+        <div style={{ fontSize: 14, fontWeight: 700 }}>Arrastrá acá los reportes o hacé clic para elegirlos</div>
+        <div style={{ fontSize: 11, color: '#7a9a72', marginTop: 4 }}>Celer (Leads por Facilitadores) · Derivado · Darwin (conversaciones) · Turnera (ingresos a salones) · PV Vinculadas — se detecta solo cuál es cada uno. Podés subir varios a la vez.</div>
+        <input ref={input} type="file" multiple accept=".xls,.xlsx,.csv,.txt" style={{ display: 'none' }}
+          onChange={e => { agregar([...e.target.files]); e.target.value = '' }} />
       </div>
 
-      {error && (
-        <div style={{ background: '#2d1a1a', border: `1px solid ${RED}`, borderRadius: 8, padding: 12, color: RED, fontSize: 13 }}>
-          {error}
+      {items.length > 0 && (
+        <div className="card mt-4">
+          <table className="dark-table">
+            <thead><tr><th>Archivo</th><th>Reporte</th><th>Registros</th><th>Período</th><th></th></tr></thead>
+            <tbody>
+              {items.map((it, i) => (
+                <tr key={i}>
+                  <td>{it.file.name}</td>
+                  <td>{it.tipo ? <span className="badge badge-green">{TIPOS[it.tipo].nombre}</span> : <span className="badge badge-red">{it.error}</span>}</td>
+                  <td>{it.tipo ? `${it.registros.length.toLocaleString('es-AR')} de ${it.filas.toLocaleString('es-AR')} filas` : '—'}</td>
+                  <td>{it.desde ? `${it.desde} → ${it.hasta}` : '—'}</td>
+                  <td><button className="btn-ghost" disabled={trabajando} onClick={() => setItems(v => v.filter((_, j) => j !== i))}>Quitar</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="filter-bar mt-3">
+            <button className="btn-primary" disabled={trabajando || !validos.length} onClick={procesar}>Cargar y cruzar</button>
+            <span style={{ fontSize: 11, color: '#7a9a72' }}>Si un registro ya estaba cargado, se actualiza (no se duplica). Los vínculos confirmados o rechazados a mano no se tocan.</span>
+          </div>
         </div>
       )}
-    </div>
-  )
-}
 
-function Row({ label, value, color }) {
-  return (
-    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-      <span style={{ fontSize: 12, color: MUTED, minWidth: 140 }}>{label}:</span>
-      <strong style={{ fontSize: 13, color }}>{value}</strong>
+      {estado && <div className="mt-4"><Aviso>{estado}</Aviso></div>}
+      {error && <div className="mt-4"><Aviso tipo="error">{error}</Aviso></div>}
+
+      {res && (
+        <div className="mt-4">
+          {resultado && <Aviso tipo="ok">Cruce terminado.</Aviso>}
+          <div className="grid grid-cols-3 gap-3 mt-3">
+            <Tarjeta titulo="Preventas a medir" valor={res.medibles} detalle={`${res.preventas} en la base − ${res.internas} internas o excluidas`} />
+            <Tarjeta titulo="% con origen digital" valor={`${res.pct_digital ?? 0}%`} detalle={`${res.digital} de ${res.medibles} preventas`} color="#B5E000" />
+            <Tarjeta titulo="Con origen digital" valor={res.digital} color="#B5E000" detalle={`${res.digital - (res.digital_por_cita || 0) - (res.digital_por_turnera || 0)} con lead digital concreto · ${res.digital_por_cita || 0} por cita vendedor · ${res.digital_por_turnera || 0} por turnera`} />
+            <Tarjeta titulo="Presencial (De Paso)" valor={res.presencial} detalle="De Paso confirmado por la turnera y otros orígenes" />
+            <Tarjeta titulo="Origen sin asignar" valor={res.sin_asignar} color="#f0a030" detalle={`De Paso fuera de la turnera · ${res.leads_sin_asignar} leads`} />
+            <Tarjeta titulo="Para confirmar" valor={res.posibles} color="#f0a030" detalle="ver pestaña Confirmar" />
+            <Tarjeta titulo="Sin vínculo" valor={res.sin_vinculo} color="#ef5350" />
+            <Tarjeta titulo="Con ingreso a salón" valor={res.con_ingreso} detalle="preventas que figuran en la turnera" />
+            <Tarjeta titulo="Vinculadas por turnera" valor={res.via_turnera} detalle="lead hallado a través del ingreso" />
+          </div>
+        </div>
+      )}
+
+      <div className="mt-6">
+        <button className="btn-ghost" disabled={trabajando} onClick={soloCruzar}>Volver a cruzar sin cargar archivos</button>
+        <span style={{ fontSize: 11, color: '#3a5230', marginLeft: 8 }}>Útil después de corregir el catálogo de vendedores.</span>
+      </div>
     </div>
   )
 }
