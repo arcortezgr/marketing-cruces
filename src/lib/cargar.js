@@ -1,14 +1,22 @@
 // src/lib/cargar.js
 // Funciones para carga de reportes, nutrición con IA y cruce con preventas
 
-import { supabase } from './supabaseClient'
+import { createClient } from '@supabase/supabase-js'
+import * as XLSX from 'xlsx'
+
+// ─── Supabase ────────────────────────────────────────────────────────────────
+
+const supabase = createClient(
+  import.meta.env.VITE_SUPABASE_URL || 'http://localhost',
+  import.meta.env.VITE_SUPABASE_ANON_KEY || 'sin-clave'
+)
 
 // ─── Tipos de reporte ────────────────────────────────────────────────────────
 
 export const TIPOS = {
-  celer: { label: 'Celer' },
+  celer:    { label: 'Celer' },
   derivado: { label: 'Derivado' },
-  darwin: { label: 'Darwin Seguros' },
+  darwin:   { label: 'Darwin Seguros' },
 }
 
 // ─── Webhooks n8n ────────────────────────────────────────────────────────────
@@ -25,23 +33,18 @@ const WEBHOOK_CRUCE  = 'https://finanzasgr.app.n8n.cloud/webhook/mkt-ejecutar-cr
  * @returns {Promise<{ insertados: number, actualizados: number }>}
  */
 export async function cargarReporte(archivo, tipo) {
-  // 1. Leer el archivo como ArrayBuffer
   const buffer = await archivo.arrayBuffer()
 
-  // 2. Parsear con SheetJS (debe estar instalado: npm i xlsx)
-  const XLSX = await import('xlsx')
   const wb   = XLSX.read(buffer, { type: 'array' })
   const ws   = wb.Sheets[wb.SheetNames[0]]
   const rows = XLSX.utils.sheet_to_json(ws, { defval: '' })
 
   if (!rows.length) throw new Error('El archivo no tiene filas.')
 
-  // 3. Mapear columnas según tipo
   const leads = rows.map(r => mapearFila(r, tipo)).filter(Boolean)
 
   if (!leads.length) throw new Error('No se encontraron leads válidos en el archivo.')
 
-  // 4. Upsert en Supabase (conflict en 'id_externo' + 'fuente')
   const { data, error } = await supabase
     .from('leads')
     .upsert(leads, { onConflict: 'id_externo,fuente', ignoreDuplicates: false })
@@ -49,13 +52,10 @@ export async function cargarReporte(archivo, tipo) {
 
   if (error) throw new Error(`Error Supabase: ${error.message}`)
 
-  // Contar insertados vs actualizados es difícil con upsert puro;
-  // devolvemos el total procesado como referencia.
   return { insertados: data?.length ?? leads.length, actualizados: 0 }
 }
 
 function mapearFila(row, tipo) {
-  // Normaliza claves: minúsculas, sin espacios
   const r = {}
   for (const k of Object.keys(row)) {
     r[k.toLowerCase().replace(/\s+/g, '_')] = row[k]
@@ -70,7 +70,7 @@ function mapearFila(row, tipo) {
 
   if (!nombre && !email && !telefono) return null
 
-  const tels  = telefono ? [limpiarTel(telefono)].filter(Boolean) : []
+  const tels   = telefono ? [limpiarTel(telefono)].filter(Boolean) : []
   const emails = email    ? [email.toLowerCase().trim()] : []
 
   return {
@@ -85,7 +85,6 @@ function mapearFila(row, tipo) {
 }
 
 function limpiarTel(raw) {
-  // Elimina +54, 0, 9 iniciales, espacios, guiones, paréntesis
   let t = String(raw).replace(/\D/g, '')
   if (t.startsWith('54')) t = t.slice(2)
   if (t.startsWith('9'))  t = t.slice(1)
@@ -98,7 +97,6 @@ function limpiarTel(raw) {
 
 /**
  * Llama al webhook de n8n que enriquece leads sin teléfono usando Claude.
- * El workflow procesa hasta 250 leads por ejecución en batch.
  * @returns {Promise<void>}
  */
 export async function nutrirConIA() {
@@ -118,7 +116,6 @@ export async function nutrirConIA() {
 
 /**
  * Llama al webhook de n8n que ejecuta ejecutar_cruce() en Supabase.
- * Devuelve las métricas del cruce.
  * @returns {Promise<{
  *   vinculadas_digital: number,
  *   vinculadas: number,
@@ -142,8 +139,6 @@ export async function ejecutarCruce() {
   }
 
   const json = await res.json()
-
-  // El webhook puede devolver el objeto directo o envuelto en un array
   const data = Array.isArray(json) ? json[0] : json
 
   return {
