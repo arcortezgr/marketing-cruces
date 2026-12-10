@@ -85,7 +85,17 @@ export async function guardar(item, onProgress) {
 
   for (let i = 0; i < registros.length; i += LOTE) {
     const lote = registros.slice(i, i + LOTE)
-    const { error } = await supabase.from(tabla).upsert(lote, { onConflict: conflict, ignoreDuplicates: false })
+    let error
+    if (conflict) {
+      // Solo usar onConflict si la tabla tiene el constraint definido
+      ;({ error } = await supabase.from(tabla).upsert(lote, { onConflict: conflict, ignoreDuplicates: false }))
+      // Si falla por constraint faltante, hacer insert ignorando duplicados
+      if (error && error.message.includes('no unique or exclusion constraint')) {
+        ;({ error } = await supabase.from(tabla).insert(lote, { ignoreDuplicates: true }))
+      }
+    } else {
+      ;({ error } = await supabase.from(tabla).insert(lote, { ignoreDuplicates: true }))
+    }
     if (error) throw new Error(`Error al guardar en ${tabla}: ${error.message}`)
     if (onProgress) onProgress(Math.min(i + LOTE, registros.length), registros.length)
   }
