@@ -7,11 +7,13 @@ import Vinculos      from './pages/Vinculos'
 import Confirmar     from './pages/Confirmar'
 import Seguimiento   from './pages/Seguimiento'
 import Configuracion from './pages/Configuracion'
+import Metricas      from './pages/Metricas'
 
 const BRAND = '#B5E000'
 const DARK  = '#0a0a0a'
 
 const NAV = [
+  { id: 'metricas',      label: 'Métricas',      icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4 flex-shrink-0"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg> },
   { id: 'cargar',        label: 'Cargar',        icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4 flex-shrink-0"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> },
   { id: 'vinculos',      label: 'Vínculos',      icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4 flex-shrink-0"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg> },
   { id: 'confirmar',     label: 'Confirmar',     icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4 flex-shrink-0"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg> },
@@ -180,6 +182,7 @@ export default function App() {
           </div>
         </div>
         <div className="p-6">
+          {tab === 'metricas'      && <Metricas />}
           {tab === 'cargar'        && <Cargar />}
           {tab === 'vinculos'      && <Vinculos session={session} />}
           {tab === 'confirmar'     && <Confirmar session={session} />}
