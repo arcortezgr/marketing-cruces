@@ -123,12 +123,20 @@ export async function totales() {
 // ── Enriquecer leads con IA (MKT-01 en n8n) ──────────────────────────────────
 // Lee el campo Consulta de los leads que les falta tel/email y lo completa
 export async function nutrirConIA() {
-  const res = await fetch('https://finanzasgr.app.n8n.cloud/webhook/mkt-nutrir-ia', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ trigger: 'manual', ts: Date.now() }),
-  })
-  if (!res.ok) throw new Error(`Error al enriquecer: ${res.status}`)
+  // Timeout de 5 minutos: el workflow tarda hasta ~2 min (Claude Haiku + wait 30s + cruce)
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 300000)
+  try {
+    const res = await fetch('https://finanzasgr.app.n8n.cloud/webhook/mkt-nutrir-ia', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trigger: 'manual', ts: Date.now() }),
+      signal: ctrl.signal,
+    })
+    if (!res.ok) throw new Error(`Error al enriquecer: ${res.status}`)
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 // ── Resumen del último cruce (vista o tabla de resultados) ────────────────────
