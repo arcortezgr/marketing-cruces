@@ -56,32 +56,62 @@ export async function cargarReporte(archivo, tipo) {
 }
 
 function mapearFila(row, tipo) {
+  // Normalizar claves: minúsculas sin espacios
   const r = {}
   for (const k of Object.keys(row)) {
     r[k.toLowerCase().replace(/\s+/g, '_')] = row[k]
   }
 
-  const nombre   = r['nombre'] || r['nombre_completo'] || r['name'] || ''
-  const telefono = r['teléfono'] || r['telefono'] || r['tel'] || r['phone'] || ''
-  const email    = r['email'] || r['correo'] || r['mail'] || ''
-  const consulta = r['consulta'] || r['comentario'] || r['mensaje'] || r['comments'] || ''
-  const id_ext   = r['id'] || r['id_lead'] || r['lead_id'] || ''
-  const fecha    = r['fecha'] || r['fecha_creación'] || r['created_at'] || null
+  // Columnas exactas del reporte de Celer/Derivado:
+  // Nombre, Email, TELNUMERO, TELCODAREA, Consulta, ID, Fecha de consulta
+  const nombre   = r['nombre']    || r['nombre_completo'] || r['name'] || ''
+  const apellido = r['apellido']  || ''
+  const emailRaw = r['email']     || r['mail_community'] || r['correo'] || ''
+  const codArea  = String(r['telcodarea'] || '').replace(/\D/g, '')
+  const numTel   = String(r['telnumero']  || '').replace(/\D/g, '')
+  const consulta = r['consulta']  || r['comentario'] || ''
+  const id_ext   = String(r['id'] || r['job_seq'] || `${tipo}-${nombre}-${emailRaw}`).slice(0, 100)
+  const fecha    = r['fecha_de_consulta'] || r['fecha'] || null
+  const dni      = String(r['dni'] || '').replace(/\D/g, '') || null
 
-  if (!nombre && !email && !telefono) return null
+  // Construir teléfono: codArea + numTel, o buscar en consulta como fallback
+  let telCompleto = ''
+  if (numTel.length >= 6) {
+    telCompleto = codArea ? codArea + numTel : numTel
+  }
 
-  const tels   = telefono ? [limpiarTel(telefono)].filter(Boolean) : []
-  const emails = email    ? [email.toLowerCase().trim()] : []
+  const email = normEmail(emailRaw)
+
+  // Si no hay ni email ni tel ni nombre, descartar
+  if (!nombre && !email && !telCompleto) return null
+
+  const telLimpio = telCompleto ? limpiarTel(telCompleto) : ''
+  const tels   = telLimpio ? [telLimpio] : []
+  const tels8  = tels.map(t => t.slice(-8))
+  const tels7  = tels.map(t => t.slice(-7))
+  const emails = email ? [email] : []
 
   return {
-    id_externo: String(id_ext || `${tipo}-${nombre}-${email}`).slice(0, 100),
-    fuente:     tipo,
-    nombre:     nombre.trim(),
+    id_externo:  id_ext,
+    fuente:      tipo,
+    nombre:      `${nombre} ${apellido}`.trim(),
     tels,
+    tels8,
+    tels7,
     emails,
-    consulta:   consulta.trim() || null,
-    fecha_lead: fecha || null,
+    emails_base: emails,
+    consulta:    consulta.trim() || null,
+    fecha_lead:  fecha || null,
+    dni:         dni || null,
   }
+}
+
+function normEmail(v) {
+  if (!v) return null
+  const m = String(v).trim().toLowerCase()
+  if (!m.includes('@')) return null
+  if (/notiene|sin_?mail|^nn@|^no@|^x+@|ejemplo|^correo@/.test(m)) return null
+  return m
 }
 
 function limpiarTel(raw) {
