@@ -1,92 +1,158 @@
-import * as XLSX from 'xlsx'
-import { supabase } from './supabase'
-import { detectarReporte, leadDesdeCeler, leadDesdeDarwin, leadDesdeDerivado, ingresoDesdeTurnera, preventaDesdePV, leerDerivadoTexto } from './normalizar'
+// src/lib/cargar.js
+// Funciones para carga de reportes, nutrición con IA y cruce con preventas
+
+import { supabase } from './supabaseClient'
+
+// ─── Tipos de reporte ────────────────────────────────────────────────────────
 
 export const TIPOS = {
-  celer:     { nombre: 'Celer · Leads por Facilitadores',      tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeCeler,     clave: x => x.fuente + '|' + x.id_externo },
-  derivado:  { nombre: 'Derivado · Autodealer',                tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeDerivado,  clave: x => x.fuente + '|' + x.id_externo },
-  darwin:    { nombre: 'Darwin · Conversaciones',              tabla: 'leads',     conflicto: 'fuente,id_externo', convertir: leadDesdeDarwin,   clave: x => x.fuente + '|' + x.id_externo },
-  turnera:   { nombre: 'Turnera · Visitas a la concesionaria', tabla: 'ingresos',  conflicto: 'id_externo',        convertir: ingresoDesdeTurnera, clave: x => x.id_externo },
-  preventas: { nombre: 'Preventas · PV Vinculadas',            tabla: 'preventas', conflicto: 'marca,pv',          convertir: preventaDesdePV,    clave: x => x.marca + '|' + x.pv },
+  celer: { label: 'Celer' },
+  derivado: { label: 'Derivado' },
+  darwin: { label: 'Darwin Seguros' },
 }
 
-// Lee un archivo (Excel o texto con ";" que se llama .xls) y devuelve sus filas
-export async function leerArchivo(file) {
-  const buf = await file.arrayBuffer()
-  const b = new Uint8Array(buf.slice(0, 4))
-  const esExcel = (b[0] === 0x50 && b[1] === 0x4b) || (b[0] === 0xd0 && b[1] === 0xcf)
-  if (esExcel) {
-    const wb = XLSX.read(buf, { cellDates: true })
-    return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: null, raw: true })
+// ─── Webhooks n8n ────────────────────────────────────────────────────────────
+
+const WEBHOOK_NUTRIR = 'https://finanzasgr.app.n8n.cloud/webhook/mkt-nutrir-ia'
+const WEBHOOK_CRUCE  = 'https://finanzasgr.app.n8n.cloud/webhook/mkt-ejecutar-cruce'
+
+// ─── Cargar reporte ──────────────────────────────────────────────────────────
+
+/**
+ * Lee el archivo Excel/CSV y hace upsert de los leads en Supabase.
+ * @param {File} archivo
+ * @param {'celer'|'derivado'|'darwin'} tipo
+ * @returns {Promise<{ insertados: number, actualizados: number }>}
+ */
+export async function cargarReporte(archivo, tipo) {
+  // 1. Leer el archivo como ArrayBuffer
+  const buffer = await archivo.arrayBuffer()
+
+  // 2. Parsear con SheetJS (debe estar instalado: npm i xlsx)
+  const XLSX = await import('xlsx')
+  const wb   = XLSX.read(buffer, { type: 'array' })
+  const ws   = wb.Sheets[wb.SheetNames[0]]
+  const rows = XLSX.utils.sheet_to_json(ws, { defval: '' })
+
+  if (!rows.length) throw new Error('El archivo no tiene filas.')
+
+  // 3. Mapear columnas según tipo
+  const leads = rows.map(r => mapearFila(r, tipo)).filter(Boolean)
+
+  if (!leads.length) throw new Error('No se encontraron leads válidos en el archivo.')
+
+  // 4. Upsert en Supabase (conflict en 'id_externo' + 'fuente')
+  const { data, error } = await supabase
+    .from('leads')
+    .upsert(leads, { onConflict: 'id_externo,fuente', ignoreDuplicates: false })
+    .select('id')
+
+  if (error) throw new Error(`Error Supabase: ${error.message}`)
+
+  // Contar insertados vs actualizados es difícil con upsert puro;
+  // devolvemos el total procesado como referencia.
+  return { insertados: data?.length ?? leads.length, actualizados: 0 }
+}
+
+function mapearFila(row, tipo) {
+  // Normaliza claves: minúsculas, sin espacios
+  const r = {}
+  for (const k of Object.keys(row)) {
+    r[k.toLowerCase().replace(/\s+/g, '_')] = row[k]
   }
-  let texto = new TextDecoder('utf-8').decode(buf)
-  if (texto.includes('�')) texto = new TextDecoder('latin1').decode(buf)
-  const primera = texto.replace(/^﻿/, '').split(/\r?\n/, 1)[0]
-  const esCsvComas = /^"?Name"?,"?Contact"?,/.test(primera)
-  if (!esCsvComas && texto.split(/\r?\n/, 3).some(l => l.includes(';'))) return leerDerivadoTexto(texto)
-  const wb = XLSX.read(texto, { type: 'string', cellDates: true })
-  return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: null, raw: true })
-}
 
-// Analiza el archivo: qué reporte es y cuántos registros válidos trae
-export async function analizar(file) {
-  const filas = await leerArchivo(file)
-  const tipo = detectarReporte(filas[0])
-  if (!tipo) return { file, tipo: null, filas: filas.length, registros: [], error: 'No reconozco las columnas de este archivo' }
-  const t = TIPOS[tipo]
-  const mapa = new Map()
-  for (const f of filas) { const r = t.convertir(f); if (r) mapa.set(t.clave(r), r) }
-  const registros = [...mapa.values()]
-  const fechas = registros.map(r => r.fecha).filter(Boolean).sort()
-  return { file, tipo, filas: filas.length, registros, desde: fechas[0]?.slice(0, 10), hasta: fechas[fechas.length - 1]?.slice(0, 10) }
-}
+  const nombre   = r['nombre'] || r['nombre_completo'] || r['name'] || ''
+  const telefono = r['teléfono'] || r['telefono'] || r['tel'] || r['phone'] || ''
+  const email    = r['email'] || r['correo'] || r['mail'] || ''
+  const consulta = r['consulta'] || r['comentario'] || r['mensaje'] || r['comments'] || ''
+  const id_ext   = r['id'] || r['id_lead'] || r['lead_id'] || ''
+  const fecha    = r['fecha'] || r['fecha_creación'] || r['created_at'] || null
 
-// Guarda de a lotes (si el registro ya existía, se actualiza)
-export async function guardar(analisis, avance) {
-  const t = TIPOS[analisis.tipo]
-  const lote = 400
-  for (let i = 0; i < analisis.registros.length; i += lote) {
-    const { error } = await supabase.from(t.tabla).upsert(analisis.registros.slice(i, i + lote), { onConflict: t.conflicto })
-    if (error) throw new Error(error.message)
-    avance?.(Math.min(i + lote, analisis.registros.length), analisis.registros.length)
+  if (!nombre && !email && !telefono) return null
+
+  const tels  = telefono ? [limpiarTel(telefono)].filter(Boolean) : []
+  const emails = email    ? [email.toLowerCase().trim()] : []
+
+  return {
+    id_externo: String(id_ext || `${tipo}-${nombre}-${email}`).slice(0, 100),
+    fuente:     tipo,
+    nombre:     nombre.trim(),
+    tels,
+    emails,
+    consulta:   consulta.trim() || null,
+    fecha_lead: fecha || null,
   }
 }
 
-// Corre el cruce de preventas vs leads en Supabase
-export async function correrCruce() {
-  const { data, error } = await supabase.rpc('ejecutar_cruce')
-  if (error) throw new Error(error.message)
-  return data
+function limpiarTel(raw) {
+  // Elimina +54, 0, 9 iniciales, espacios, guiones, paréntesis
+  let t = String(raw).replace(/\D/g, '')
+  if (t.startsWith('54')) t = t.slice(2)
+  if (t.startsWith('9'))  t = t.slice(1)
+  if (t.startsWith('0'))  t = t.slice(1)
+  if (t.startsWith('15')) t = t.slice(2)
+  return t.length >= 7 ? t : ''
 }
 
-// Dispara el pipeline de IA en n8n (corrección de origen + enriquecimiento tel/email)
-// Se llama después del cruce — corre en segundo plano, no bloquea la UI
+// ─── Nutrir con IA (MKT-01) ──────────────────────────────────────────────────
+
+/**
+ * Llama al webhook de n8n que enriquece leads sin teléfono usando Claude.
+ * El workflow procesa hasta 250 leads por ejecución en batch.
+ * @returns {Promise<void>}
+ */
 export async function nutrirConIA() {
-  try {
-    await fetch('https://finanzasgr.app.n8n.cloud/webhook/mkt-nutrir-ia', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}'
-    })
-  } catch {
-    // silencioso — el pipeline de IA es un complemento, no bloquea la carga
+  const res = await fetch(WEBHOOK_NUTRIR, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body:    JSON.stringify({ trigger: 'manual', ts: Date.now() }),
+  })
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '')
+    throw new Error(`MKT-01 error ${res.status}: ${txt}`)
   }
 }
 
-// Totales para mostrar en la pantalla Cargar
-export async function totales() {
-  const c = async (tabla, f) => {
-    let q = supabase.from(tabla).select('*', { count: 'exact', head: true })
-    if (f) q = f(q)
-    const { count } = await q
-    return count ?? 0
+// ─── Ejecutar cruce (MKT-02) ─────────────────────────────────────────────────
+
+/**
+ * Llama al webhook de n8n que ejecuta ejecutar_cruce() en Supabase.
+ * Devuelve las métricas del cruce.
+ * @returns {Promise<{
+ *   vinculadas_digital: number,
+ *   vinculadas: number,
+ *   sin_vinculo: number,
+ *   posibles: number,
+ *   preventas: number,
+ *   internas: number,
+ *   con_ingreso: number,
+ * }>}
+ */
+export async function ejecutarCruce() {
+  const res = await fetch(WEBHOOK_CRUCE, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body:    JSON.stringify({ trigger: 'manual', ts: Date.now() }),
+  })
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '')
+    throw new Error(`MKT-02 error ${res.status}: ${txt}`)
   }
-  const [celer, derivado, darwin, turnera, preventas] = await Promise.all([
-    c('leads', q => q.eq('fuente', 'celer')),
-    c('leads', q => q.eq('fuente', 'derivado')),
-    c('leads', q => q.eq('fuente', 'darwin')),
-    c('ingresos'),
-    c('preventas'),
-  ])
-  return { celer, derivado, darwin, turnera, preventas }
+
+  const json = await res.json()
+
+  // El webhook puede devolver el objeto directo o envuelto en un array
+  const data = Array.isArray(json) ? json[0] : json
+
+  return {
+    vinculadas_digital: data.vinculadas_digital ?? 0,
+    vinculadas:         data.vinculadas         ?? 0,
+    sin_vinculo:        data.sin_vinculo         ?? 0,
+    posibles:           data.posibles            ?? 0,
+    preventas:          data.preventas           ?? 0,
+    internas:           data.internas            ?? 0,
+    con_ingreso:        data.con_ingreso          ?? 0,
+  }
 }
