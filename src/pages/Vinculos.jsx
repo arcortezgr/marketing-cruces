@@ -4,6 +4,7 @@ import { supabase, traerTodo, valoresUnicos, limpiarBusqueda } from '../lib/dato
 import { PESTANAS_VINCULOS, COLUMNAS_VINCULOS, FILTROS_VINCULOS, POR_PAGINA } from '../lib/config'
 import { EstadoBadge, Paginador, Cargando, Aviso, fmtFecha, usuarioDe } from '../components/ui'
 import Detalle from '../components/Detalle'
+import { nutrirConIA } from '../lib/cargar'
 
 const LS = 'gr_cols_vinculos'
 const leerCols = () => { try { return JSON.parse(localStorage.getItem(LS)) } catch { return null } }
@@ -23,6 +24,21 @@ export default function Vinculos({ session }) {
   const [verCols, setVerCols] = useState(false)
   const [abierta, setAbierta] = useState(null)
   const [version, setVersion] = useState(0)
+  const [mejorando, setMejorando] = useState(false)
+  const [msgMejora, setMsgMejora] = useState('')
+
+  async function mejorarCruce() {
+    setMejorando(true); setMsgMejora('Buscando información faltante en leads sin vínculo…')
+    try {
+      // nutrirConIA ya incluye un wait de 30s y luego ejecuta el cruce automáticamente
+      await nutrirConIA()
+      setMsgMejora('¡Listo! Actualizando tabla…')
+      setVersion(v => v + 1)
+    } catch (e) {
+      setMsgMejora('Error: ' + e.message)
+    }
+    setMejorando(false)
+  }
 
   const columnas = COLUMNAS_VINCULOS.filter(c => visibles.includes(c.campo))
 
@@ -77,6 +93,26 @@ export default function Vinculos({ session }) {
 
   return (
     <div>
+      {/* Botón mejorar cruce — solo visible en pestaña sin_vinculo */}
+      {pestana === 'sin_vinculo' && (
+        <div className="card mb-4" style={{ padding: '20px 24px', borderColor: '#338ced', borderWidth: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontWeight: 700, color: '#338ced', fontSize: 15, marginBottom: 4 }}>⟳ Generar cruce mejorado</div>
+              <div style={{ fontSize: 12, color: '#7a9a72' }}>
+                Enriquece los leads sin vínculo leyendo el campo Consulta con IA, luego vuelve a cruzar automáticamente para encontrar más coincidencias.
+              </div>
+              {msgMejora && <div style={{ fontSize: 12, color: '#B5E000', marginTop: 8 }}>{msgMejora}</div>}
+            </div>
+            <button
+              style={{ background: '#338ced', color: '#fff', border: 'none', borderRadius: 8, padding: '12px 28px', fontSize: 14, fontWeight: 800, cursor: mejorando ? 'not-allowed' : 'pointer', opacity: mejorando ? 0.6 : 1, whiteSpace: 'nowrap', flexShrink: 0 }}
+              disabled={mejorando} onClick={mejorarCruce}>
+              {mejorando ? 'Mejorando…' : '⟳ Generar cruce mejorado'}
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="filter-bar" style={{ marginBottom: 12 }}>
         {PESTANAS_VINCULOS.map(p => (
           <button key={p.id} className={pestana === p.id ? 'btn-primary' : 'btn-ghost'}
