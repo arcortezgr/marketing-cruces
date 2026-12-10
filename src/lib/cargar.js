@@ -140,6 +140,17 @@ export async function nutrirConIA() {
     const txt = await res.text().catch(() => '')
     throw new Error(`MKT-01 error ${res.status}: ${txt}`)
   }
+
+  const json = await res.json().catch(() => ({}))
+  const data = Array.isArray(json) ? json[0] : json
+  return {
+    leads_actualizados: Number(data.leads_actualizados) || 0,
+    vinculadas_digital: data.vinculadas_digital ?? null,
+    vinculadas:         data.vinculadas         ?? null,
+    sin_vinculo:        data.sin_vinculo         ?? null,
+    posibles:           data.posibles            ?? null,
+    preventas:          data.preventas           ?? null,
+  }
 }
 
 // ─── Ejecutar cruce (MKT-02) ─────────────────────────────────────────────────
