@@ -120,6 +120,17 @@ export async function totales() {
   }
 }
 
+// ── Enriquecer leads con IA (MKT-01 en n8n) ──────────────────────────────────
+// Lee el campo Consulta de los leads que les falta tel/email y lo completa
+export async function nutrirConIA() {
+  const res = await fetch('https://finanzasgr.app.n8n.cloud/webhook/mkt-nutrir-ia', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trigger: 'manual', ts: Date.now() }),
+  })
+  if (!res.ok) throw new Error(`Error al enriquecer: ${res.status}`)
+}
+
 // ── Resumen del último cruce (vista o tabla de resultados) ────────────────────
 export async function resumen() {
   const { data, error } = await supabase.from('resumen_cruce').select('*').single()
