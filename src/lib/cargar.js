@@ -51,7 +51,18 @@ export async function analizar(file) {
     turnera:   ingresoDesdeTurnera,
   }[tipo]
 
-  const registros = filas.map(mapear).filter(Boolean)
+  // Quitar duplicados por clave de conflicto dentro del mismo archivo (queda el último).
+  // Postgres no permite que un mismo INSERT ... ON CONFLICT DO UPDATE toque dos veces la misma fila.
+  const CLAVE = {
+    celer: r => `${r.fuente}|${r.id_externo}`,
+    derivado: r => `${r.fuente}|${r.id_externo}`,
+    darwin: r => `${r.fuente}|${r.id_externo}`,
+    preventas: r => `${r.marca}|${r.pv}`,
+    turnera: r => `${r.id_externo}`,
+  }[tipo]
+  const porClave = new Map()
+  for (const r of filas.map(mapear).filter(Boolean)) porClave.set(CLAVE(r), r)
+  const registros = [...porClave.values()]
 
   // Rango de fechas para mostrar en la tabla
   const fechas = registros.map(r => r.fecha).filter(Boolean).sort()
@@ -67,13 +78,13 @@ const TABLA = {
   derivado:  'leads',
   darwin:    'leads',
   preventas: 'preventas',
-  turnera:   'ingresos_salon',
+  turnera:   'ingresos',
 }
 const CONFLICT = {
   celer:     'fuente,id_externo',
   derivado:  'fuente,id_externo',
   darwin:    'fuente,id_externo',
-  preventas: 'pv',
+  preventas: 'marca,pv',
   turnera:   'id_externo',
 }
 
@@ -113,7 +124,7 @@ export async function totales() {
   const [leads, prevs, turnera] = await Promise.all([
     supabase.from('leads').select('fuente', { count: 'exact', head: false }),
     supabase.from('preventas').select('pv', { count: 'exact', head: true }),
-    supabase.from('ingresos_salon').select('id_externo', { count: 'exact', head: true }),
+    supabase.from('ingresos').select('id_externo', { count: 'exact', head: true }),
   ])
 
   const porFuente = {}
