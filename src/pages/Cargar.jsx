@@ -17,9 +17,11 @@ export default function Cargar() {
   useEffect(() => { refrescar() }, [])
 
   async function nutrir() {
-    setTrabajando(true); setError(''); setEstado('Buscando leads con datos incompletos en el campo Consulta…')
-    try { await nutrirConIA(); setEstado('') } catch (e) { setError(e.message) }
-    setEstado(''); setTrabajando(false)
+    setTrabajando(true); setError('')
+    setEstado('Leyendo campo Consulta de leads Internet y completando teléfonos y emails faltantes…')
+    try { await nutrirConIA(); setEstado('Listo. Corré el cruce para ver si mejoró.') }
+    catch (e) { setError(e.message); setEstado('') }
+    setTrabajando(false)
   }
 
   async function agregar(files) {
@@ -125,9 +127,18 @@ export default function Cargar() {
         <span style={{ fontSize: 11, color: '#3a5230', marginLeft: 8 }}>Útil después de corregir el catálogo de vendedores.</span>
       </div>
 
-      <div className="mt-3">
-        <button className="btn-ghost" disabled={trabajando} onClick={nutrir}>✦ Enriquecer leads con IA</button>
-        <span style={{ fontSize: 11, color: '#3a5230', marginLeft: 8 }}>Completa teléfonos y emails faltantes leyendo el campo Consulta. Corré el cruce después.</span>
+      <div className="mt-4 card" style={{ padding: '20px 24px', borderColor: '#B5E000', borderWidth: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+          <div>
+            <div style={{ fontWeight: 700, color: '#B5E000', fontSize: 15, marginBottom: 4 }}>✦ Enriquecer leads con IA</div>
+            <div style={{ fontSize: 12, color: '#7a9a72' }}>Lee el campo Consulta de los leads Internet (Celer) y completa teléfonos y emails faltantes. Después corré el cruce para ver si mejoró el % digital.</div>
+          </div>
+          <button
+            style={{ background: '#B5E000', color: '#0a0a0a', border: 'none', borderRadius: 8, padding: '12px 28px', fontSize: 14, fontWeight: 800, cursor: trabajando ? 'not-allowed' : 'pointer', opacity: trabajando ? 0.6 : 1, whiteSpace: 'nowrap', flexShrink: 0 }}
+            disabled={trabajando} onClick={nutrir}>
+            {trabajando ? 'Enriqueciendo…' : '✦ Enriquecer con IA'}
+          </button>
+        </div>
       </div>
     </div>
   )
