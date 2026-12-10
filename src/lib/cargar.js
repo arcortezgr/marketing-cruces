@@ -55,54 +55,83 @@ export async function cargarReporte(archivo, tipo) {
   return { insertados: data?.length ?? leads.length, actualizados: 0 }
 }
 
+// ── Patrones para extraer tel de Consulta ────────────────────────────────
+const RE_FB_TEL  = /(?:n.mero_de_whatsapp|n.mero_de_tel.fono|phone_number|mobile.?phone)\s*=\s*(\+?[\d][\d\s\-\.]{7,20})/gi
+const RE_CHAT_TEL = /(?:tel[eé]fono|n[uú]mero(?:\s+de\s+contacto)?)[:\s]+(\d{7,12})/gi
+const RE_DERIVADO = /Telefono:\s*[-]?(\d{7,12})/gi
+
+function extraerTelDeConsulta(consulta) {
+  const c = consulta || ''
+  for (const re of [RE_FB_TEL, RE_CHAT_TEL, RE_DERIVADO]) {
+    re.lastIndex = 0
+    const m = re.exec(c)
+    if (m) {
+      const t = limpiarTel(m[1])
+      if (t) return t
+    }
+  }
+  return null
+}
+
+function extraerEmailDeConsulta(consulta) {
+  if (!consulta) return null
+  const m = consulta.match(/(?:email|correo)\s*[=:]\s*([\w.+\-]+@[\w.\-]+)/i)
+         || consulta.match(/([\w.+\-]{2,}@[\w.\-]+\.[a-z]{2,})/i)
+  return normEmail(m?.[1])
+}
+
 function mapearFila(row, tipo) {
   // Normalizar claves: minúsculas sin espacios
   const r = {}
   for (const k of Object.keys(row)) {
-    r[k.toLowerCase().replace(/\s+/g, '_')] = row[k]
+    r[k.toLowerCase().replace(/[\s\/]/g, '_')] = row[k]
   }
 
-  // Columnas exactas del reporte de Celer/Derivado:
-  // Nombre, Email, TELNUMERO, TELCODAREA, Consulta, ID, Fecha de consulta
-  const nombre   = r['nombre']    || r['nombre_completo'] || r['name'] || ''
-  const apellido = r['apellido']  || ''
-  const emailRaw = r['email']     || r['mail_community'] || r['correo'] || ''
+  // Columnas exactas del reporte Celer/Derivado
+  const nombre   = r['nombre']   || r['nombre_completo'] || r['name'] || ''
+  const apellido = r['apellido'] || ''
+  const emailRaw = r['email']    || r['mail_community']  || r['correo'] || ''
   const codArea  = String(r['telcodarea'] || '').replace(/\D/g, '')
   const numTel   = String(r['telnumero']  || '').replace(/\D/g, '')
-  const consulta = r['consulta']  || r['comentario'] || ''
+  const consulta = String(r['consulta']   || r['comentario'] || '')
   const id_ext   = String(r['id'] || r['job_seq'] || `${tipo}-${nombre}-${emailRaw}`).slice(0, 100)
   const fecha    = r['fecha_de_consulta'] || r['fecha'] || null
   const dni      = String(r['dni'] || '').replace(/\D/g, '') || null
 
-  // Construir teléfono: codArea + numTel, o buscar en consulta como fallback
-  let telCompleto = ''
+  // 1. Teléfono: columna directa
+  let telLimpio = ''
   if (numTel.length >= 6) {
-    telCompleto = codArea ? codArea + numTel : numTel
+    telLimpio = limpiarTel(codArea ? codArea + numTel : numTel)
+  }
+  // 2. Si no tiene, buscarlo en Consulta (Facebook Lead Ads, chat, etc.)
+  if (!telLimpio && consulta) {
+    telLimpio = extraerTelDeConsulta(consulta) || ''
   }
 
-  const email = normEmail(emailRaw)
+  // 1. Email: columna directa
+  let email = normEmail(emailRaw)
+  // 2. Si no tiene, buscarlo en Consulta
+  if (!email && consulta) {
+    email = extraerEmailDeConsulta(consulta)
+  }
 
-  // Si no hay ni email ni tel ni nombre, descartar
-  if (!nombre && !email && !telCompleto) return null
+  if (!nombre && !email && !telLimpio) return null
 
-  const telLimpio = telCompleto ? limpiarTel(telCompleto) : ''
   const tels   = telLimpio ? [telLimpio] : []
-  const tels8  = tels.map(t => t.slice(-8))
-  const tels7  = tels.map(t => t.slice(-7))
-  const emails = email ? [email] : []
+  const emails = email     ? [email]     : []
 
   return {
     id_externo:  id_ext,
     fuente:      tipo,
     nombre:      `${nombre} ${apellido}`.trim(),
     tels,
-    tels8,
-    tels7,
+    tels8:       tels.map(t => t.slice(-8)),
+    tels7:       tels.map(t => t.slice(-7)),
     emails,
     emails_base: emails,
     consulta:    consulta.trim() || null,
     fecha_lead:  fecha || null,
-    dni:         dni || null,
+    dni:         dni   || null,
   }
 }
 
