@@ -1,23 +1,22 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 
-// ── Paleta
 const C = {
   bg:     '#0d1a0b',
-  card:   '#172314',
+  card:   '#111b0f',
   border: '#1e2d1a',
   accent: '#B5E000',
-  accentDim: '#8aab00',
   text1:  '#e8f5e2',
   text2:  '#7a9a72',
-  text3:  '#4a6a44',
-  good:   '#B5E000',
-  warn:   '#f0a030',
+  text3:  '#3a5230',
   bad:    '#ef5350',
+  warn:   '#f0a030',
   blue:   '#338ced',
 }
 
-// ── Mapeo automático de sub_origen_crudo → nombre display (nunca texto técnico)
+const WEBHOOK_CRUCE = 'https://finanzasgr.app.n8n.cloud/webhook/mkt-ejecutar-cruce'
+
+// Mapeo automático de sub_origen_crudo → nombre display
 const CANAL_META = {
   'Facebook Ads':          { icon: '📘', color: '#1877f2' },
   'Instagram Ads':         { icon: '📸', color: '#e1306c' },
@@ -33,134 +32,127 @@ const CANAL_META = {
 function mapearOrigen(raw) {
   if (!raw) return 'Otros digitales'
   const r = raw.toLowerCase()
-  if (r.includes('facebook') || r.includes(' fb') || r.startsWith('fb')) return 'Facebook Ads'
-  if (r.includes('instagram') || r.includes(' ig') || r.startsWith('ig')) return 'Instagram Ads'
+  if (r.includes('facebook') || r.includes(' fb')) return 'Facebook Ads'
+  if (r.includes('instagram') || r.includes(' ig')) return 'Instagram Ads'
   if (r.includes('darwin')) return 'Darwin'
-  if (r.includes('whatsapp') || r.includes('wsp') || r.includes('wha')) return 'WhatsApp Business'
-  if (r.includes('mercado') || r.includes('meli') || r.includes('ml ')) return 'Mercado Libre'
+  if (r.includes('whatsapp') || r.includes('wsp')) return 'WhatsApp Business'
+  if (r.includes('mercado') || r.includes('meli')) return 'Mercado Libre'
   if (r.includes('web') || r.includes('randazzo') || r.includes('sitio')) return 'Web Grupo Randazzo'
-  if (r.includes('google') || r.includes('sem') || r.includes('ads')) return 'Google Ads'
-  if (r.includes('derivado') || r.includes('celer') || r.includes('referido')) return 'Derivado (otro salón)'
+  if (r.includes('google') || r.includes('sem')) return 'Google Ads'
+  if (r.includes('derivado') || r.includes('referido')) return 'Derivado (otro salón)'
   return 'Otros digitales'
 }
 
 function pct(a, b) { return b ? Math.round(10 * a / b) / 10 : 0 }
 function fmt(n) { return (n ?? 0).toLocaleString('es-AR') }
-function colorPct(v) { return v >= 80 ? C.good : v >= 40 ? C.warn : C.bad }
+function colorPct(v) { return v >= 60 ? C.accent : v >= 30 ? C.warn : C.bad }
 
-const WEBHOOK_CRUCE = 'https://finanzasgr.app.n8n.cloud/webhook/mkt-ejecutar-cruce'
+// ── Gráfico de torta SVG
+function TortaSVG({ segmentos, size = 180 }) {
+  const r = size / 2 - 10
+  const cx = size / 2, cy = size / 2
+  let acum = 0
+  const total = segmentos.reduce((s, g) => s + g.valor, 0)
+  if (total === 0) return <div style={{ width: size, height: size, display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.text3, fontSize: 12 }}>Sin datos</div>
 
-// ── Componente: barra de sub-origen
-function SuborigenRow({ nombre, leads, vinculados, maxLeads }) {
-  const meta = CANAL_META[nombre] || CANAL_META['Otros digitales']
-  const pctBar = maxLeads > 0 ? Math.round(leads / maxLeads * 100) : 0
-  const pctV = pct(vinculados, leads)
+  const arcos = segmentos.map(seg => {
+    const frac = seg.valor / total
+    const ang = frac * 2 * Math.PI
+    const x1 = cx + r * Math.sin(acum * 2 * Math.PI)
+    const y1 = cy - r * Math.cos(acum * 2 * Math.PI)
+    acum += frac
+    const x2 = cx + r * Math.sin(acum * 2 * Math.PI)
+    const y2 = cy - r * Math.cos(acum * 2 * Math.PI)
+    const large = ang > Math.PI ? 1 : 0
+    return { ...seg, x1, y1, x2, y2, large, cx, cy, r, frac }
+  })
+
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-      <div style={{
-        width: 28, height: 28, borderRadius: 6, flexShrink: 0,
-        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14,
-        background: meta.color + '22'
-      }}>{meta.icon}</div>
-      <div style={{ fontSize: 13, color: C.text1, fontWeight: 600, minWidth: 170, flexShrink: 0 }}>{nombre}</div>
-      <div style={{ flex: 1, height: 10, background: C.border, borderRadius: 5, overflow: 'hidden' }}>
-        <div style={{ width: `${pctBar}%`, height: 10, background: meta.color + 'aa', borderRadius: 5, transition: 'width .5s ease' }} />
-      </div>
-      <div style={{ fontSize: 12, color: C.text2, width: 50, textAlign: 'right' }}>{fmt(leads)}</div>
-      <div style={{ fontSize: 12, fontWeight: 700, color: C.accent, width: 60, textAlign: 'right' }}>{fmt(vinculados)}</div>
-      <div style={{ fontSize: 11, color: colorPct(pctV), width: 40, textAlign: 'right' }}>{pctV}%</div>
-    </div>
-  )
-}
-
-// ── Componente: hero card
-function HeroCard({ eyebrow, pctVal, label, detail, note, accentColor, borderColor }) {
-  return (
-    <div style={{
-      background: C.card, border: `1px solid ${C.border}`, borderRadius: 12,
-      padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: 6,
-      position: 'relative', overflow: 'hidden', flex: 1, minWidth: 260
-    }}>
-      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3, background: borderColor }} />
-      <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: C.text3 }}>{eyebrow}</div>
-      <div style={{ fontSize: 52, fontWeight: 900, lineHeight: 1, color: accentColor, fontVariantNumeric: 'tabular-nums' }}>{pctVal}</div>
-      <div style={{ fontSize: 13, color: C.text2, lineHeight: 1.4 }}>{label}</div>
-      <div style={{ fontSize: 11, color: C.text3 }}>{detail}</div>
-      <div style={{ fontSize: 10, color: C.text3, fontStyle: 'italic', borderTop: `1px solid ${C.border}`, paddingTop: 8, marginTop: 6 }}>{note}</div>
-    </div>
+    <svg width={size} height={size} style={{ overflow: 'visible' }}>
+      {arcos.map((a, i) => (
+        <path key={i}
+          d={`M ${a.cx} ${a.cy} L ${a.x1} ${a.y1} A ${a.r} ${a.r} 0 ${a.large} 1 ${a.x2} ${a.y2} Z`}
+          fill={a.color}
+          opacity={0.9}
+          stroke={C.card}
+          strokeWidth={2}
+        />
+      ))}
+      {/* Donut hole */}
+      <circle cx={cx} cy={cy} r={r * 0.52} fill={C.card} />
+    </svg>
   )
 }
 
 export default function Metricas() {
-  // ── Estado
   const [cargando, setCargando] = useState(true)
   const [crucando, setCrucando] = useState(false)
-  const [cruceStatus, setCruceStatus] = useState({ tipo: 'idle', msg: 'Último cruce: al cargar la página' })
-  const [ultima, setUltima] = useState(null)
+  const [cruceStatus, setCruceStatus] = useState({ tipo: 'idle', msg: '' })
+  const [ultima, setUltima]     = useState(null)
 
-  // Datos Internet
-  const [internet, setInternet] = useState({
-    total_leads: 0, vinculados: 0, sin_vinculo_compraron: 0,
-    causa_sin_tel: 0, causa_datos_dif: 0,
-    suborigenes: []   // [{ nombre, leads, vinculados }]
+  // Resumen del cruce (vista resumen_cruce)
+  const [resumen, setResumen] = useState(null)
+
+  // Distribución de leads por origen
+  const [distribOrigen, setDistribOrigen] = useState({
+    internet: 0,
+    paso: 0,
+    cita: 0,
+    llamados: 0,
+    otros: 0,
   })
 
-  // Datos Paso
-  const [paso, setPaso] = useState({ total: 0, vinculados: 0, sin_vinculo: 0 })
+  // Sub-origenes de Internet
+  const [suborigenes, setSuborigenes] = useState([])
 
   async function cargarDatos() {
     setCargando(true)
     try {
-      // ── Resumen del último cruce (vista resumen_cruce)
+      // ── Resumen del cruce
       const { data: res } = await supabase.from('resumen_cruce').select('*').single()
+      setResumen(res)
 
-      // ── Sub-origenes de leads digitales con sus preventas vinculadas
-      // Leads digitales agrupados por sub_origen_crudo
-      const { data: subOrig } = await supabase
+      // ── Distribución de leads por fuente/origen
+      const { data: leadsAll } = await supabase
         .from('leads')
-        .select('sub_origen_crudo')
-        .in('fuente', ['celer', 'derivado', 'darwin'])
+        .select('fuente, sub_origen_crudo, origen')
 
-      // Leads vinculados (tienen preventa_id) agrupados por sub_origen_crudo
-      const { data: subOrigVinc } = await supabase
-        .from('leads')
-        .select('sub_origen_crudo')
-        .in('fuente', ['celer', 'derivado', 'darwin'])
-        .not('preventa_id', 'is', null)
+      if (leadsAll) {
+        const dist = { internet: 0, paso: 0, cita: 0, llamados: 0, otros: 0 }
+        const subMap = {}
 
-      // Agrupar en JS
-      const conteo = {}
-      const conteoVinc = {}
-      ;(subOrig || []).forEach(r => {
-        const k = mapearOrigen(r.sub_origen_crudo)
-        conteo[k] = (conteo[k] || 0) + 1
-      })
-      ;(subOrigVinc || []).forEach(r => {
-        const k = mapearOrigen(r.sub_origen_crudo)
-        conteoVinc[k] = (conteoVinc[k] || 0) + 1
-      })
-      const suborigenes = Object.entries(conteo)
-        .map(([nombre, leads]) => ({ nombre, leads, vinculados: conteoVinc[nombre] || 0 }))
-        .sort((a, b) => b.leads - a.leads)
+        for (const l of leadsAll) {
+          const f = (l.fuente || '').toLowerCase()
+          const o = (l.origen || l.sub_origen_crudo || '').toLowerCase()
 
-      // ── PASO: leads con origen presencial/de paso
-      const { data: pasoData } = await supabase
-        .from('leads')
-        .select('preventa_id')
-        .in('fuente', ['presencial', 'paso', 'de_paso'])
+          if (f === 'celer' || f === 'derivado' || f === 'darwin') {
+            // Si tiene origen de paso lo clasificamos aparte
+            const esPaso = o.includes('paso') || o.includes('presencial') || o.includes('walk')
+            if (esPaso) {
+              dist.paso++
+            } else {
+              dist.internet++
+              const nombre = mapearOrigen(l.sub_origen_crudo || l.origen)
+              subMap[nombre] = (subMap[nombre] || 0) + 1
+            }
+          } else if (o.includes('paso') || o.includes('presencial') || f === 'presencial' || f === 'paso') {
+            dist.paso++
+          } else if (o.includes('cita') || o.includes('vendedor')) {
+            dist.cita++
+          } else if (o.includes('llamado') || o.includes('entrante') || o.includes('saliente')) {
+            dist.llamados++
+          } else {
+            dist.otros++
+          }
+        }
 
-      const pasoTotal = pasoData?.length || 0
-      const pasoVinc = pasoData?.filter(r => r.preventa_id).length || 0
+        setDistribOrigen(dist)
+        const subArr = Object.entries(subMap)
+          .map(([nombre, leads]) => ({ nombre, leads }))
+          .sort((a, b) => b.leads - a.leads)
+        setSuborigenes(subArr)
+      }
 
-      setInternet({
-        total_leads: (subOrig || []).length,
-        vinculados:  res?.digital ?? (subOrigVinc || []).length,
-        sin_vinculo_compraron: res?.posibles ?? 0,
-        causa_sin_tel:   0,   // enriquecer si la vista lo expone
-        causa_datos_dif: 0,
-        suborigenes
-      })
-      setPaso({ total: pasoTotal, vinculados: pasoVinc, sin_vinculo: pasoTotal - pasoVinc })
       setUltima(new Date())
     } catch (e) {
       console.error('Error al cargar métricas:', e)
@@ -183,12 +175,9 @@ export default function Metricas() {
       clearTimeout(timer)
       if (!r.ok) throw new Error('HTTP ' + r.status)
       const json = await r.json().catch(() => ({}))
-      const vinc  = json.vinculadas_digital ?? json.vinculadas ?? '—'
+      const vinc = json.vinculadas_digital ?? json.vinculadas ?? '—'
       const total = json.preventas ?? '—'
-      setCruceStatus({
-        tipo: 'ok',
-        msg: `✓ Cruce completado · ${vinc} vinculadas de ${total} preventas · ${new Date().toLocaleTimeString('es-AR')}`
-      })
+      setCruceStatus({ tipo: 'ok', msg: `✓ Cruce completado · ${vinc} vinculadas de ${total} preventas · ${new Date().toLocaleTimeString('es-AR')}` })
       await cargarDatos()
     } catch (e) {
       setCruceStatus({ tipo: 'err', msg: '✗ Error al ejecutar el cruce — ' + e.message })
@@ -202,12 +191,28 @@ export default function Metricas() {
     return () => clearInterval(t)
   }, [])
 
-  const pctInt  = pct(internet.vinculados, internet.total_leads)
-  const pctPaso = pct(paso.vinculados, paso.total)
-  const noCompraron = Math.max(0, internet.total_leads - internet.vinculados - internet.sin_vinculo_compraron)
-  const maxLeads = internet.suborigenes[0]?.leads || 1
+  const pctInt  = pct(resumen?.digital ?? 0, resumen?.medibles ?? 0)
+  const pctPaso = pct(resumen?.presencial ?? 0, resumen?.medibles ?? 0)
 
   const statusColor = { idle: C.text3, ok: C.accent, err: C.bad, loading: C.warn }
+
+  // ── Datos para torta principal (distribución de orígenes)
+  const totalDist = Object.values(distribOrigen).reduce((a, b) => a + b, 0)
+  const tortaPrincipal = [
+    { label: 'Internet',     valor: distribOrigen.internet, color: C.accent },
+    { label: 'De Paso',      valor: distribOrigen.paso,     color: C.blue },
+    { label: 'Cita Vendedor',valor: distribOrigen.cita,     color: C.warn },
+    { label: 'Llamados',     valor: distribOrigen.llamados,  color: '#a78bfa' },
+    { label: 'Otros',        valor: distribOrigen.otros,     color: C.text3 },
+  ].filter(s => s.valor > 0)
+
+  // ── Datos para torta de sub-origenes Internet
+  const totalSub = suborigenes.reduce((s, o) => s + o.leads, 0)
+  const tortaSubOrig = suborigenes.map(s => ({
+    label: s.nombre,
+    valor: s.leads,
+    color: (CANAL_META[s.nombre] || CANAL_META['Otros digitales']).color
+  }))
 
   return (
     <div style={{ maxWidth: 1100, display: 'flex', flexDirection: 'column', gap: 22 }}>
@@ -215,160 +220,156 @@ export default function Metricas() {
       {/* ── BARRA DE ACCIÓN */}
       <div style={{
         display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
-        background: '#111b0f', border: `1px solid ${C.border}`, borderRadius: 10, padding: '12px 16px'
+        background: C.card, border: `1px solid ${C.border}`, borderRadius: 10, padding: '12px 16px'
       }}>
-        <button
-          onClick={ejecutarCruce}
-          disabled={crucando || cargando}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 8,
-            background: crucando ? C.accentDim : C.accent,
-            color: '#0d1a0b', border: 'none', borderRadius: 8,
-            padding: '9px 20px', fontSize: 13, fontWeight: 800, cursor: 'pointer',
-            opacity: (crucando || cargando) ? 0.6 : 1,
-            transition: '.15s'
-          }}
-        >
+        <button onClick={ejecutarCruce} disabled={crucando || cargando} style={{
+          display: 'flex', alignItems: 'center', gap: 8,
+          background: crucando ? '#8aab00' : C.accent, color: '#0a0a0a',
+          border: 'none', borderRadius: 8, padding: '9px 20px', fontSize: 13, fontWeight: 800,
+          cursor: crucando || cargando ? 'not-allowed' : 'pointer', opacity: crucando || cargando ? 0.6 : 1
+        }}>
           <span style={{ display: 'inline-block', animation: crucando ? 'spin 1s linear infinite' : 'none' }}>⟳</span>
           Volver a cruzar
         </button>
-        <span style={{ fontSize: 12, color: statusColor[cruceStatus.tipo] ?? C.text3 }}>
-          {cruceStatus.msg}
-        </span>
+        {cruceStatus.msg && (
+          <span style={{ fontSize: 12, color: statusColor[cruceStatus.tipo] ?? C.text3 }}>{cruceStatus.msg}</span>
+        )}
         <div style={{ marginLeft: 'auto', fontSize: 11, color: C.text3 }}>
           {ultima && `Datos al ${ultima.toLocaleTimeString('es-AR')}`}
           {cargando && ' · actualizando…'}
         </div>
       </div>
 
-      {/* ── HERO: DOS INDICADORES SEPARADOS */}
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-        <HeroCard
-          eyebrow="🌐 Origen Internet"
-          pctVal={cargando ? '…' : pctInt + '%'}
-          label={`preventas trazadas desde ${fmt(internet.total_leads)} leads digitales`}
-          detail={`${fmt(internet.vinculados)} vinculados · ${fmt(internet.sin_vinculo_compraron)} sin cruzar (compraron pero sin match)`}
-          note="Facebook Ads · Darwin · WhatsApp · Mercado Libre · Web"
-          accentColor={colorPct(pctInt)}
-          borderColor={C.accent}
-        />
-        <HeroCard
-          eyebrow="🚶 Origen PASO"
-          pctVal={cargando ? '…' : pctPaso + '%'}
-          label={`de ${fmt(paso.total)} clientes presenciales vinculados`}
-          detail={`${fmt(paso.vinculados)} OK · ${fmt(paso.sin_vinculo)} sin vínculo (problema de carga)`}
-          note="De Paso · Presencial · Cercano a venta — medido por separado"
-          accentColor={colorPct(pctPaso)}
-          borderColor={C.blue}
-        />
+      {/* ── HERO: Consultas → Preventas */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+        {[
+          {
+            eyebrow: '📥 Consultas ingresadas (Internet)',
+            val: cargando ? '…' : fmt(distribOrigen.internet),
+            sub: 'leads digitales en la base',
+            color: C.accent, border: C.accent
+          },
+          {
+            eyebrow: '→ Preventas generadas',
+            val: cargando ? '…' : fmt(resumen?.preventas ?? 0),
+            sub: `${fmt(resumen?.medibles ?? 0)} medibles (sin internas)`,
+            color: C.text1, border: C.border
+          },
+          {
+            eyebrow: '✓ Vinculadas digitalmente',
+            val: cargando ? '…' : `${pctInt}%`,
+            sub: `${fmt(resumen?.digital ?? 0)} preventas trazadas`,
+            color: colorPct(pctInt), border: colorPct(pctInt)
+          },
+          {
+            eyebrow: '⚠ Sin vínculo',
+            val: cargando ? '…' : fmt(resumen?.sin_vinculo ?? 0),
+            sub: `${fmt(resumen?.posibles ?? 0)} para confirmar`,
+            color: C.bad, border: C.bad
+          },
+        ].map(k => (
+          <div key={k.eyebrow} style={{
+            background: C.card, border: `1px solid ${k.border}22`,
+            borderTop: `3px solid ${k.border}`, borderRadius: 10,
+            padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 4
+          }}>
+            <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', color: C.text2 }}>{k.eyebrow}</div>
+            <div style={{ fontSize: 36, fontWeight: 900, color: k.color, lineHeight: 1 }}>{k.val}</div>
+            <div style={{ fontSize: 11, color: C.text3 }}>{k.sub}</div>
+          </div>
+        ))}
       </div>
 
-      {/* ── SUB-ORIGENES INTERNET */}
-      <div>
-        <div style={{ fontSize: 12, fontWeight: 700, color: C.text2, letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 10 }}>
-          ¿Desde qué canal llegaron los leads de Internet?
-          <span style={{
-            marginLeft: 10, background: C.border, color: C.text2,
-            borderRadius: 99, padding: '2px 8px', fontSize: 11, fontWeight: 700
-          }}>{fmt(internet.total_leads)} leads</span>
+      {/* ── GRÁFICOS DE TORTA */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+
+        {/* Torta 1: Distribución general de orígenes */}
+        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 12, padding: 20 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: C.text2, marginBottom: 16 }}>
+            ¿Cómo se divide el 100% de las consultas?
+          </div>
+          <div style={{ display: 'flex', gap: 20, alignItems: 'center', flexWrap: 'wrap' }}>
+            <TortaSVG segmentos={tortaPrincipal} size={160} />
+            <div style={{ flex: 1, minWidth: 150 }}>
+              {tortaPrincipal.map(s => (
+                <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                  <div style={{ width: 10, height: 10, borderRadius: 2, background: s.color, flexShrink: 0 }} />
+                  <div style={{ flex: 1, fontSize: 12, color: C.text2 }}>{s.label}</div>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: C.text1 }}>{fmt(s.valor)}</div>
+                  <div style={{ fontSize: 11, color: C.text3, minWidth: 36, textAlign: 'right' }}>{totalDist > 0 ? Math.round(s.valor / totalDist * 100) : 0}%</div>
+                </div>
+              ))}
+              {!cargando && totalDist === 0 && (
+                <div style={{ fontSize: 12, color: C.text3 }}>Sin datos cargados aún</div>
+              )}
+            </div>
+          </div>
         </div>
-        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20 }}>
-          {/* Encabezado columnas */}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginBottom: 10, fontSize: 11, color: C.text3 }}>
-            <span style={{ width: 50, textAlign: 'right' }}>Leads</span>
-            <span style={{ width: 60, textAlign: 'right', color: C.accent }}>Vinculadas</span>
+
+        {/* Torta 2: Zoom en sub-origenes de Internet */}
+        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 12, padding: 20 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: C.text2, marginBottom: 4 }}>
+            Zoom en Internet — ¿de dónde viene cada consulta?
+          </div>
+          <div style={{ fontSize: 11, color: C.text3, marginBottom: 14 }}>
+            Del total de leads digitales ({fmt(totalSub)})
+          </div>
+          <div style={{ display: 'flex', gap: 20, alignItems: 'center', flexWrap: 'wrap' }}>
+            <TortaSVG segmentos={tortaSubOrig} size={160} />
+            <div style={{ flex: 1, minWidth: 150 }}>
+              {tortaSubOrig.map(s => {
+                const meta = CANAL_META[s.label] || CANAL_META['Otros digitales']
+                return (
+                  <div key={s.label} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                    <span style={{ fontSize: 14, flexShrink: 0 }}>{meta.icon}</span>
+                    <div style={{ flex: 1, fontSize: 12, color: C.text2 }}>{s.label}</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: C.text1 }}>{fmt(s.valor)}</div>
+                    <div style={{ fontSize: 11, color: C.text3, minWidth: 36, textAlign: 'right' }}>{totalSub > 0 ? Math.round(s.valor / totalSub * 100) : 0}%</div>
+                  </div>
+                )
+              })}
+              {!cargando && tortaSubOrig.length === 0 && (
+                <div style={{ fontSize: 12, color: C.text3 }}>Sin sub-origenes registrados</div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ── VINCULACIÓN POR SUB-ORIGEN */}
+      {suborigenes.length > 0 && (
+        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 12, padding: 20 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.05em', textTransform: 'uppercase', color: C.text2, marginBottom: 4 }}>
+            Consultas de Internet por canal
+          </div>
+          <div style={{ fontSize: 11, color: C.text3, marginBottom: 16 }}>
+            Volumen de leads recibidos por sub-origen
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginBottom: 8, fontSize: 10, color: C.text3 }}>
+            <span style={{ width: 60, textAlign: 'right' }}>Leads</span>
             <span style={{ width: 40, textAlign: 'right' }}>%</span>
           </div>
-          {internet.suborigenes.length === 0 && !cargando
-            ? <div style={{ color: C.text3, fontSize: 12 }}>Sin datos de sub-origen disponibles</div>
-            : internet.suborigenes.map(s => (
-              <SuborigenRow key={s.nombre} {...s} maxLeads={maxLeads} />
-            ))
-          }
-        </div>
-      </div>
-
-      {/* ── POR QUÉ NO SE VINCULAN */}
-      <div>
-        <div style={{ fontSize: 12, fontWeight: 700, color: C.text2, letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 10 }}>
-          Por qué no se vincula el resto de Internet
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
-          {[
-            {
-              label: 'No compraron',
-              val: noCompraron,
-              color: C.text2,
-              desc: 'Consultaron online pero no cerraron la venta. Es la tasa de conversión normal.',
-              accion: '→ No accionable como cruce'
-            },
-            {
-              label: 'Sin teléfono en el lead',
-              val: internet.causa_sin_tel,
-              color: C.bad,
-              desc: 'El lead tiene solo email y el vendedor cargó la preventa con teléfono.',
-              accion: '→ MKT-01 recupera el teléfono del campo Consulta'
-            },
-            {
-              label: 'Preventa con datos distintos',
-              val: internet.causa_datos_dif,
-              color: C.bad,
-              desc: 'Compró pero el vendedor cargó otro teléfono o email. El cruce no une los registros.',
-              accion: '→ Exigir datos completos al cargar preventas'
-            },
-          ].map(c => (
-            <div key={c.label} style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 8, padding: 14 }}>
-              <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.text3, marginBottom: 4 }}>{c.label}</div>
-              <div style={{ fontSize: 24, fontWeight: 800, color: c.color }}>{cargando ? '…' : fmt(c.val)}</div>
-              <div style={{ fontSize: 11, color: C.text2, marginTop: 5, lineHeight: 1.4 }}>{c.desc}</div>
-              <div style={{ fontSize: 11, color: C.accent, marginTop: 6 }}>{c.accion}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* ── PASO DETALLE */}
-      <div>
-        <div style={{ fontSize: 12, fontWeight: 700, color: C.text2, letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 10 }}>
-          🚶 Detalle origen PASO
-        </div>
-        <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20 }}>
-          {/* Stats */}
-          <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginBottom: 16 }}>
-            {[
-              { label: 'Total PASO', val: paso.total,     color: C.blue },
-              { label: 'Vinculados ✓', val: paso.vinculados, color: C.accent },
-              { label: 'Sin vínculo ⚠', val: paso.sin_vinculo, color: C.bad },
-              { label: '% vinculación', val: pctPaso + '%', color: colorPct(pctPaso) },
-            ].map(s => (
-              <div key={s.label} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <div style={{ fontSize: 28, fontWeight: 800, color: s.color, fontVariantNumeric: 'tabular-nums' }}>
-                  {cargando ? '…' : (typeof s.val === 'number' ? fmt(s.val) : s.val)}
+          {suborigenes.map(s => {
+            const meta = CANAL_META[s.nombre] || CANAL_META['Otros digitales']
+            const pctBar = totalSub > 0 ? Math.round(s.leads / totalSub * 100) : 0
+            return (
+              <div key={s.nombre} style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                <div style={{
+                  width: 28, height: 28, borderRadius: 6, flexShrink: 0,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14,
+                  background: meta.color + '22'
+                }}>{meta.icon}</div>
+                <div style={{ fontSize: 13, color: C.text1, fontWeight: 600, minWidth: 170, flexShrink: 0 }}>{s.nombre}</div>
+                <div style={{ flex: 1, height: 10, background: C.border, borderRadius: 5, overflow: 'hidden' }}>
+                  <div style={{ width: `${pctBar}%`, height: 10, background: meta.color + 'aa', borderRadius: 5, transition: 'width .5s ease' }} />
                 </div>
-                <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.text3 }}>{s.label}</div>
+                <div style={{ fontSize: 12, color: C.text2, width: 60, textAlign: 'right' }}>{fmt(s.leads)}</div>
+                <div style={{ fontSize: 11, color: C.text3, width: 40, textAlign: 'right' }}>{pctBar}%</div>
               </div>
-            ))}
-          </div>
-          {/* Barra apilada */}
-          <div style={{ display: 'flex', height: 16, borderRadius: 8, overflow: 'hidden', gap: 2 }}>
-            <div style={{ width: `${pctPaso}%`, background: C.blue, borderRadius: '7px 0 0 7px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, color: '#fff' }}>
-              {pctPaso > 10 ? pctPaso + '%' : ''}
-            </div>
-            <div style={{ flex: 1, background: C.border, borderRadius: '0 7px 7px 0' }} />
-          </div>
-          <div style={{ display: 'flex', gap: 16, marginTop: 10, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: C.text2 }}>
-              <div style={{ width: 10, height: 10, borderRadius: 2, background: C.blue }} /> Vinculados
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: C.text2 }}>
-              <div style={{ width: 10, height: 10, borderRadius: 2, background: C.border }} /> Sin vínculo (lead cargado sin crear preventa, o datos distintos)
-            </div>
-          </div>
-          <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${C.border}`, fontSize: 12, color: C.text3 }}>
-            ⚠ Los de PASO deberían vincular al 100%. Los que no vinculan indican que el vendedor creó la preventa sin registrar el lead, o con datos distintos.
-          </div>
+            )
+          })}
         </div>
-      </div>
+      )}
 
       <style>{`@keyframes spin { to { transform: rotate(360deg) } }`}</style>
     </div>
