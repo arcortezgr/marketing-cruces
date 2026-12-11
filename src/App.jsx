@@ -59,8 +59,21 @@ export default function App() {
   )
   if (isReset) return <ResetPassword />
   if (session === undefined) return (
-    <div className="min-h-screen flex items-center justify-center" style={{ background: DARK }}>
-      <img src="/logo-randazzo.png" alt="Grupo Randazzo" className="h-12 w-auto animate-pulse" />
+    <div style={{
+      minHeight: '100vh', display: 'flex', flexDirection: 'column',
+      alignItems: 'center', justifyContent: 'center', background: '#0a0a0a', gap: 32
+    }}>
+      <img src="/logo-randazzo.png" alt="Grupo Randazzo"
+        style={{ height: 80, width: 'auto', animation: 'pulse 2s ease-in-out infinite' }} />
+      <div style={{
+        fontSize: 28, fontWeight: 900, letterSpacing: '0.35em',
+        textTransform: 'uppercase', color: '#B5E000',
+        animation: 'fadein 0.8s ease-in'
+      }}>MARKETING</div>
+      <style>{`
+        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+        @keyframes fadein { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:none} }
+      `}</style>
     </div>
   )
   if (!session) return <Login onLogin={() => supabase.auth.getSession().then(({ data }) => setSession(data.session))} />
@@ -88,10 +101,10 @@ export default function App() {
           {sideOpen && (
             <div style={{ flex: 1, paddingLeft: 4 }}>
               <img src="/logo-randazzo.png" alt="Grupo Randazzo"
-                style={{ width: '100%', maxWidth: 148, display: 'block' }} />
-              <div style={{ marginTop: 4 }}>
-                <span style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.18em', color: 'rgba(181,224,0,0.6)', textTransform: 'uppercase' }}>
-                  Marketing
+                style={{ width: '100%', maxWidth: 170, display: 'block' }} />
+              <div style={{ marginTop: 6 }}>
+                <span style={{ fontSize: '10px', fontWeight: 900, letterSpacing: '0.22em', color: '#B5E000', textTransform: 'uppercase' }}>
+                  MARKETING
                 </span>
               </div>
             </div>
