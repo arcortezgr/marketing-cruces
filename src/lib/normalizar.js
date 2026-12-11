@@ -147,8 +147,10 @@ const txt = v => (v == null || String(v).trim() === '' || String(v).trim() === '
 
 // ── Reporte "Leads por Facilitadores" (Celer) ───────────────
 export function leadDesdeCeler(r) {
-  const id = txt(r['ID'])
-  if (!id) return null
+  // ID viene como float desde Excel (2156426.0) → convertir a string entero para que el upsert matchee
+  const idRaw = r['ID']
+  const id = idRaw != null ? String(Math.round(Number(idRaw))) : null
+  if (!id || id === 'NaN') return null
   const consulta = txt(r['Consulta']) || ''
   const num = soloDigitos(r['TELNUMERO']), area = soloDigitos(r['TELCODAREA'])
   const telBase = num.length >= 10 || !area ? num : area + num
@@ -161,7 +163,7 @@ export function leadDesdeCeler(r) {
   return {
     fuente: 'celer',
     id_externo: id,
-    tramite: txt(r['JOB_SEQ']),
+    tramite: r['JOB_SEQ'] != null ? String(Math.round(Number(r['JOB_SEQ']))) : null,
     fecha: normFecha(r['Fecha de consulta']),
     nombre,
     nombre_tokens: tokens,
